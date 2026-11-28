@@ -329,9 +329,12 @@ function later(fn, ms) {
 
 function launchLocal(nextRound) {
   ui.mode = "offline";
+  ui.roomId = null;
   ui.generation += 1;
   clearTimeout(ui.timer);
   closeModal("modal-score");
+  $("net-banner").classList.remove("show");
+  $("net-banner").textContent = "";
   if (!ui.match || !nextRound) {
     ui.match = createTable({
       minFan: ui.minFan,
@@ -669,10 +672,13 @@ async function joinOnline() {
     window.alert("房號要 4 至 6 位數字。");
     return;
   }
-  if (!Net.connected()) {
-    window.alert("未連上 Supabase，單機模式入唔到別人嘅房。");
+  const ready = await Net.autoConnect();
+  if (!ready.ok || !Net.connected()) {
+    setBadge("off", "單機模式");
+    window.alert("未連上課堂伺服器，而家入唔到別人嘅房。可以先玩單機對三個電腦。");
     return;
   }
+  setBadge("on", "已連線");
   saveProfile();
   const result = await Net.joinRoom({ code, name: ui.profile.name, avatar: ui.profile.avatar });
   if (!result.ok) {
@@ -733,7 +739,9 @@ function adaptView(view) {
 
 async function refreshOnline() {
   if (ui.mode !== "online" || !ui.roomId || ui.busy) return;
-  const result = await Net.getGameView(ui.roomId);
+  const roomId = ui.roomId;
+  const result = await Net.getGameView(roomId);
+  if (ui.mode !== "online" || ui.roomId !== roomId) return;
   if (!result.ok) {
     $("net-banner").textContent = "連線中斷，正在重試…";
     $("net-banner").classList.add("show");
@@ -852,24 +860,33 @@ function bind() {
     $("tab-api").classList.remove("active");
   });
   $("btn-save-sb").addEventListener("click", async () => {
-    const result = await Net.saveAndConnect($("sb-url").value.trim(), $("sb-key").value.trim());
+    const url = $("sb-url").value.trim();
+    const key = $("sb-key").value.trim();
+    const result = url || key ? await Net.saveAndConnect(url, key) : await Net.clearConfig();
     if (!result.ok) {
       window.alert(result.message);
-      setBadge("off", "單機模式");
+      if (!Net.connected()) setBadge("off", "單機模式");
       return;
     }
-    setBadge("on", "已匿名連線");
+    setBadge("on", "已連線");
     closeModal("modal-settings");
   });
   $("btn-clear-sb").addEventListener("click", async () => {
-    await Net.clearConfig();
     $("sb-url").value = "";
     $("sb-key").value = "";
-    setBadge("off", "單機模式");
+    const result = await Net.clearConfig();
+    setBadge(result.ok ? "on" : "off", result.ok ? "已連線" : "單機模式");
   });
-  $("btn-create").addEventListener("click", () => {
-    if (Net.connected()) createOnline();
-    else createOffline();
+  $("btn-create").addEventListener("click", async () => {
+    const result = await Net.autoConnect();
+    if (!result.ok || !Net.connected()) {
+      setBadge("off", "單機模式");
+      window.alert("未連上課堂伺服器，而家開單機房。其他裝置入唔到呢間房。");
+      createOffline();
+      return;
+    }
+    setBadge("on", "已連線");
+    createOnline();
   });
   $("btn-join").addEventListener("click", joinOnline);
   $("btn-quick").addEventListener("click", quickPlay);
@@ -877,7 +894,15 @@ function bind() {
   $("btn-leave").addEventListener("click", async () => {
     ui.generation += 1;
     clearTimeout(ui.timer);
-    if (ui.mode === "online") await Net.leaveRoom(ui.roomId);
+    if (ui.mode === "online" && ui.roomId) {
+      const roomId = ui.roomId;
+      ui.mode = "offline";
+      ui.roomId = null;
+      $("net-banner").classList.remove("show");
+      $("net-banner").textContent = "";
+      await Net.unsubscribe();
+      await Net.leaveRoom(roomId);
+    }
     ui.match = null;
     show("screen-lobby");
   });
@@ -926,11 +951,10 @@ async function boot() {
   const stored = Net.loadStoredConfig();
   if (stored.url) $("sb-url").value = stored.url;
   if (stored.key) $("sb-key").value = stored.key;
-  if (stored.url && stored.key) {
-    const result = await Net.connect(stored.url, stored.key);
-    setBadge(result.ok ? "on" : "off", result.ok ? "已匿名連線" : "單機模式");
-  }
   bind();
+  setBadge("off", "連線中");
+  const result = await Net.autoConnect();
+  setBadge(result.ok ? "on" : "off", result.ok ? "已連線" : "單機模式");
   setInterval(() => {
     if (ui.mode === "online" && ui.roomId) Net.touch(ui.roomId);
   }, 20000);

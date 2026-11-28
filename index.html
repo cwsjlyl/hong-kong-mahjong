@@ -20,10 +20,10 @@
     <div class="header-controls">
       <div class="badge" id="db-status-badge">
         <span class="dot" id="db-dot"></span>
-        <span id="db-status-text">單機模式</span>
+        <span id="db-status-text">連線中</span>
       </div>
       <button class="btn-icon" id="btn-sound-toggle" type="button">音效開</button>
-      <button class="btn-icon" id="btn-settings" type="button" title="Supabase 設定">設定</button>
+      <button class="btn-icon" id="btn-settings" type="button" title="可選：改用另一個 Supabase 專案">設定</button>
     </div>
   </header>
 
@@ -71,6 +71,7 @@
           <label class="check"><input id="include-flowers" type="checkbox"> 花牌（預設關閉，關閉時牌局一樣打得完）</label>
           <div class="divider">全統：食糊三家一齊付</div>
           <button class="btn-large btn-gold" id="btn-create" type="button">建立房間</button>
+          <p class="note">打開頁面就會連課堂房間，唔使貼網址同金鑰。連唔上仍然可以單機對三個電腦。</p>
           <div class="divider">或者入房</div>
           <div class="join-row">
             <input id="room-code" type="text" inputmode="numeric" maxlength="6" placeholder="4–6 位房號">
@@ -181,22 +182,24 @@
         <button class="btn" id="tab-help" type="button">點樣開 Supabase</button>
       </div>
       <div id="pane-api">
-        <p class="note">只填 Project URL 同 anon／publishable key。金鑰留喺呢部機嘅 localStorage，唔會寫入程式庫。千祈唔好貼 service_role。</p>
-        <label for="sb-url">SUPABASE_URL</label>
-        <input id="sb-url" type="text" placeholder="https://xxxx.supabase.co" autocomplete="off">
-        <label for="sb-key">anon／publishable key</label>
-        <input id="sb-key" type="password" placeholder="anon 或 publishable key" autocomplete="off">
+        <p class="note">平常唔使填。留空就用課堂連線。只有想改去另一個 Supabase 專案，先填 Project URL 同 anon／publishable key。金鑰只留喺呢部機。千祈唔好貼 service_role。</p>
+        <label for="sb-url">SUPABASE_URL（可選）</label>
+        <input id="sb-url" type="text" placeholder="留空就用課堂連線" autocomplete="off">
+        <label for="sb-key">anon／publishable key（可選）</label>
+        <input id="sb-key" type="password" placeholder="留空就用課堂連線" autocomplete="off">
         <div class="join-row" style="margin-top:12px">
           <button class="btn btn-gold" id="btn-save-sb" type="button">儲存並連線</button>
-          <button class="btn" id="btn-clear-sb" type="button">清除，改回單機</button>
+          <button class="btn" id="btn-clear-sb" type="button">清除自訂</button>
         </div>
       </div>
       <div id="pane-help" class="hidden note">
+        <p>上課直接撳「建立房間」或者「加入」。唔使貼 Project URL 同 key。</p>
+        <p>想自己開一個專案先至要：</p>
         <p>1. 開一個 Supabase 專案。</p>
         <p>2. Authentication → Sign In / Providers → 啟用 Anonymous sign-ins。</p>
         <p>3. SQL Editor 執行專案入面嘅 <strong>sql/schema.sql</strong>。</p>
         <p>4. Database → Publications 確認 rooms、room_players、game_public 有喺 supabase_realtime（腳本會加）。</p>
-        <p>5. 將 Project URL 同 anon key 貼返上面。前端永遠唔使用 service_role。</p>
+        <p>5. 先至將 Project URL 同 anon／publishable key 貼喺 API 頁。前端永遠唔使用 service_role。</p>
       </div>
       <button class="btn" id="btn-close-settings" type="button" style="width:100%;margin-top:12px">關閉</button>
     </div>

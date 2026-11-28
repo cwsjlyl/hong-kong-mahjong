@@ -16,20 +16,28 @@ python3 -m http.server 8080
 
 個 repo 用 `main` 分支嘅根目錄發佈，網站係 <https://cwsjlyl.github.io/hong-kong-mahjong/> 。頁面、CSS、JS 都係相對路徑，唔使 build，亦唔使加 bundler workflow。合併到 `main` 之後，Pages 會自己更新。
 
-## 點樣接 Supabase
+## 課堂連線
 
-前端只會保存 **Project URL** 同 **anon／publishable key**，寫入呢部瀏覽器嘅 `localStorage`。程式庫入面冇真金鑰。
+打開網頁就可以「建立房間」或者「加入房間」，唔使喺設定度貼 Project URL 或者 key。頁面載入時會自動連去課堂專案 `https://cqpmpkhxcmwxdghyjgft.supabase.co`，用內置嘅 publishable key 做匿名登入。如果而家呢個 `@supabase/supabase-js` CDN 客戶端用 publishable key 登入失敗，先會改用內置嘅 anon key。兩條都係可以放喺前端嘅公開 key。
 
-**唔好**把 `service_role`（或者任何 secret key）貼入遊戲、放進前端，或者 commit 上嚟。遊戲設定頁如果偵測到 `service_role` 會拒絕儲存。
+`單機對三個電腦` 唔使連線。就算課堂伺服器連唔上，單機都打得。
+
+右上角「設定」可以選填另一個 Supabase 專案，寫入呢部瀏覽器嘅 `localStorage`（`mj_sb_url`／`mj_sb_key`）。清除自訂之後會返去課堂連線，唔會卡住開房或者入房。
+
+**唔好**把 `service_role`（或者任何 secret key）貼入遊戲、放進前端，或者 commit 上嚟。設定頁如果偵測到 `service_role` 會拒絕儲存。
+
+### 自訂自己嘅 Supabase（可選）
+
+平常上課唔使做。課堂專案已經開咗 Anonymous sign-ins，亦已經執行 [`sql/schema.sql`](sql/schema.sql)。只有想改用另一個專案先至需要：
 
 1. 喺 [Supabase](https://supabase.com/) 開一個新專案。
 2. **Authentication → Sign In / Providers**，開啟 **Anonymous sign-ins**。玩家會用 `signInAnonymously()`，之後先有 `auth.uid()` 做 RLS。
 3. 打開 **SQL Editor**，將本 repo 嘅 [`sql/schema.sql`](sql/schema.sql) 成份貼上並執行。呢個檔先至係資料庫設定嘅依據。
 4. **Database → Publications** 入面，確認 `supabase_realtime` 有 `rooms`、`room_players`、`game_public`。腳本會嘗試加入；如果已經存在就唔會重複加。
-5. 喺 **Project Settings → API** 抄 **Project URL** 同 **anon public**（或者新嘅 publishable key）。
+5. 喺 **Project Settings → API** 抄 **Project URL** 同 **publishable**（或者 anon）key。
 6. 打開遊戲右上角「設定」，貼上呢兩樣，撳「儲存並連線」。
 
-未填金鑰，或者匿名登入未開，遊戲會留喺單機模式，仍然可以打電腦。
+連唔上課堂伺服器，又冇成功嘅自訂連線，遊戲會留喺單機模式，仍然可以打電腦。
 
 ### 資料點樣分
 

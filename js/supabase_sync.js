@@ -1,5 +1,6 @@
 /**
- * Supabase 客戶端。只會用 anon／publishable key 加匿名登入。
+ * Supabase 客戶端。頁面一開就用課堂公開網址同 publishable key 匿名登入。
+ * 舊版 anon JWT 只會喺 publishable key 登入失敗時先用。
  * 手牌同牌牆靠 RPC 攞，呢度唔會 select 原始 game state。
  */
 
@@ -8,8 +9,13 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 const URL_KEY = "mj_sb_url";
 const KEY_KEY = "mj_sb_key";
 
+const BUILTIN_URL = "https://cqpmpkhxcmwxdghyjgft.supabase.co";
+const BUILTIN_PUBLISHABLE_KEY = "sb_publishable_4Vv8wFvfS-2uDL1WIVBHfA_idkrvdLL";
+const BUILTIN_ANON_JWT = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNxcG1wa2h4Y213eGRnaHlqZ2Z0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4NjUzOTMsImV4cCI6MjExMTQ0MTM5M30.0sfLxEHaeJY-ik2HJjyN8vn-SJQtHzXtDi1jx6XW4Sg";
+
 let client = null;
 let channel = null;
+let pending = null;
 
 export function loadStoredConfig() {
   return {
@@ -26,7 +32,8 @@ function looksLikeServiceRole(key) {
   const parts = String(key || "").split(".");
   if (parts.length < 2) return false;
   try {
-    const padded = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    let padded = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (padded.length % 4) padded += "=";
     const json = JSON.parse(atob(padded));
     return json.role === "service_role";
   } catch (err) {
@@ -34,10 +41,15 @@ function looksLikeServiceRole(key) {
   }
 }
 
+function isBuiltinPair(url, key) {
+  const normalized = String(url || "").replace(/\/$/, "");
+  return normalized === BUILTIN_URL && (key === BUILTIN_PUBLISHABLE_KEY || key === BUILTIN_ANON_JWT);
+}
+
 export async function connect(url, key) {
   if (!url || !key) return { ok: false, message: "請填 URL 同 anon key。" };
   if (!/^https:\/\//i.test(url)) return { ok: false, message: "URL 要以 https:// 開頭。" };
-  if (looksLikeServiceRole(key) || /service_role/i.test(key)) {
+  if (looksLikeServiceRole(key) || /service_role/i.test(key) || /^sb_secret_/i.test(String(key).trim())) {
     return { ok: false, message: "唔可以喺網頁貼 service_role。請用 anon 或 publishable key。" };
   }
   try {
@@ -50,13 +62,50 @@ export async function connect(url, key) {
       if (signed.error) {
         return { ok: false, message: "匿名登入失敗。請喺 Supabase 啟用 Anonymous sign-ins。" };
       }
+    } else {
+      const user = await next.auth.getUser();
+      if (user.error) {
+        try { await next.auth.signOut(); } catch (err) { /* 舊 session 用唔到就清咗再登 */ }
+        const signed = await next.auth.signInAnonymously();
+        if (signed.error) {
+          return { ok: false, message: "匿名登入失敗。請喺 Supabase 啟用 Anonymous sign-ins。" };
+        }
+      }
+    }
+    if (channel && client && client !== next) {
+      try { await client.removeChannel(channel); } catch (err) { /* 舊頻道收埋 */ }
+      channel = null;
     }
     client = next;
     return { ok: true };
   } catch (err) {
-    client = null;
     return { ok: false, message: "連唔上 Supabase。" };
   }
+}
+
+async function connectBuiltIn() {
+  const primary = await connect(BUILTIN_URL, BUILTIN_PUBLISHABLE_KEY);
+  if (primary.ok) return primary;
+  return connect(BUILTIN_URL, BUILTIN_ANON_JWT);
+}
+
+async function runAutoConnect() {
+  const stored = loadStoredConfig();
+  if (stored.url && stored.key && !isBuiltinPair(stored.url, stored.key)) {
+    const override = await connect(stored.url, stored.key);
+    if (override.ok) return override;
+  }
+  return connectBuiltIn();
+}
+
+export function autoConnect() {
+  if (client) return Promise.resolve({ ok: true });
+  if (!pending) {
+    pending = runAutoConnect().finally(() => {
+      pending = null;
+    });
+  }
+  return pending;
 }
 
 export async function saveAndConnect(url, key) {
@@ -67,15 +116,22 @@ export async function saveAndConnect(url, key) {
   return result;
 }
 
+async function dropClient() {
+  if (channel && client) {
+    try { await client.removeChannel(channel); } catch (err) { /* 離開設定時頻道可能已經收咗 */ }
+  }
+  channel = null;
+  if (client) {
+    try { await client.auth.signOut(); } catch (err) { /* 登出失敗都要切返課堂連線 */ }
+  }
+  client = null;
+}
+
 export async function clearConfig() {
   localStorage.removeItem(URL_KEY);
   localStorage.removeItem(KEY_KEY);
-  if (channel) {
-    await client.removeChannel(channel);
-    channel = null;
-  }
-  if (client) await client.auth.signOut();
-  client = null;
+  await dropClient();
+  return autoConnect();
 }
 
 async function call(name, args) {
@@ -151,6 +207,13 @@ export function drawTile(roomId, version) {
 export function touch(roomId) {
   if (!client || !roomId) return;
   client.rpc("touch_presence", { p_room_id: roomId });
+}
+
+export async function unsubscribe() {
+  if (channel && client) {
+    try { await client.removeChannel(channel); } catch (err) { /* 離開房間時頻道可能已經收咗 */ }
+  }
+  channel = null;
 }
 
 export function subscribe(roomId, onChange) {
