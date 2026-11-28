@@ -1,0 +1,1266 @@
+/**
+ * 港式麻雀引擎（全統、可調番表）
+ *
+ * 牌面代碼：
+ *   1w–9w 萬、1t–9t 筒、1s–9s 索
+ *   E S W N 東南西北、Z F B 中發白、H1–H8 花牌
+ *
+ * 食糊形狀只接受兩種，唔會發明新牌型：
+ *   1. 四組（順子／刻子／槓）加一對眼
+ *   2. 十三幺（門前、十三種幺九牌加其中一種做眼）
+ * 七對、花牌本身、未成組嘅四張相同牌，都唔當食糊。
+ */
+
+/** 番數表。改呢度就改全域計番；每項喺 calculateFan 入面都有註釋。 */
+export const FAN_TABLE = {
+  雞糊: 0,
+  平糊: 1,
+  自摸: 1,
+  門前清: 1,
+  無花: 1,
+  花牌: 1,
+  正花: 1,
+  番牌刻: 1,
+  混一色: 3,
+  對對糊: 3,
+  小三元: 5,
+  混幺九: 5,
+  小四喜: 6,
+  清一色: 7,
+  大三元: 8,
+  清幺九: 10,
+  字一色: 10,
+  十三幺: 13,
+  大四喜: 13,
+  十八羅漢: 13,
+  槓上自摸: 1,
+  搶槓: 1,
+  海底撈月: 1,
+  河底撈魚: 1,
+  莊家: 1,
+};
+
+/**
+ * 全統計分可調常數。公式見 calculateScore。
+ * 自摸同莊家預設倍數係 1：兩者已經喺番數表各 +1 番，
+ * 呢度再乘會變成雙重計算。想改成「自摸每家再加倍」只改下面兩個數。
+ */
+export const SCORE_TUNING = {
+  BASE_UNIT: 10,
+  SELF_DRAW_MULTIPLIER: 1,
+  DEALER_MULTIPLIER: 1,
+};
+
+const SUIT_ORDER = { w: 1, t: 2, s: 3, wind: 4, dragon: 5, flower: 6 };
+const WIND_ORDER = { E: 1, S: 2, W: 3, N: 4 };
+const DRAGON_ORDER = { Z: 1, F: 2, B: 3 };
+const WIND_CHAR = { E: "東", S: "南", W: "西", N: "北" };
+const CHAR_WIND = { 東: "E", 南: "S", 西: "W", 北: "N" };
+const FLOWER_LABEL = {
+  H1: "春", H2: "夏", H3: "秋", H4: "冬",
+  H5: "梅", H6: "蘭", H7: "菊", H8: "竹",
+};
+/** 正花：季節同花種對住東南西北。 */
+const FLOWER_SEAT = { H1: "E", H2: "S", H3: "W", H4: "N", H5: "E", H6: "S", H7: "W", H8: "N" };
+const ORPHANS = ["1w", "9w", "1t", "9t", "1s", "9s", "E", "S", "W", "N", "Z", "F", "B"];
+
+let tileSeq = 1;
+
+export function resetTileIds(start = 1) {
+  tileSeq = start;
+}
+
+export function tileCode(tile) {
+  if (!tile) return "";
+  if (tile.suit === "w" || tile.suit === "t" || tile.suit === "s") return `${tile.value}${tile.suit}`;
+  return String(tile.value);
+}
+
+export function parseCode(code, id = null) {
+  const text = String(code || "");
+  const tileId = id == null ? tileSeq++ : id;
+  if (/^[1-9][wts]$/.test(text)) {
+    return { id: tileId, suit: text[1], value: Number(text[0]) };
+  }
+  if (text === "E" || text === "S" || text === "W" || text === "N") {
+    return { id: tileId, suit: "wind", value: text };
+  }
+  if (text === "Z" || text === "F" || text === "B") {
+    return { id: tileId, suit: "dragon", value: text };
+  }
+  if (/^H[1-8]$/.test(text)) {
+    return { id: tileId, suit: "flower", value: text };
+  }
+  throw new Error(`未知牌代碼: ${text}`);
+}
+
+export function tilesFromCodes(codes) {
+  return codes.map((code) => parseCode(code));
+}
+
+export function isFlower(tile) {
+  return !!tile && tile.suit === "flower";
+}
+
+export function isHonor(tile) {
+  return !!tile && (tile.suit === "wind" || tile.suit === "dragon");
+}
+
+export function isSuitTile(tile) {
+  return !!tile && (tile.suit === "w" || tile.suit === "t" || tile.suit === "s");
+}
+
+export function isTerminal(tile) {
+  return isSuitTile(tile) && (tile.value === 1 || tile.value === 9);
+}
+
+export function sameKind(a, b) {
+  return !!a && !!b && a.suit === b.suit && a.value === b.value;
+}
+
+export function tileLabel(tile) {
+  if (!tile) return "";
+  if (tile.suit === "w") return `${tile.value}萬`;
+  if (tile.suit === "t") return `${tile.value}筒`;
+  if (tile.suit === "s") return `${tile.value}索`;
+  if (tile.suit === "wind") return WIND_CHAR[tile.value] || "";
+  if (tile.suit === "dragon") {
+    if (tile.value === "Z") return "中";
+    if (tile.value === "F") return "發";
+    if (tile.value === "B") return "白";
+  }
+  if (tile.suit === "flower") return FLOWER_LABEL[tile.value] || "花";
+  return "";
+}
+
+export function sortHand(hand) {
+  hand.sort((a, b) => {
+    if (SUIT_ORDER[a.suit] !== SUIT_ORDER[b.suit]) return SUIT_ORDER[a.suit] - SUIT_ORDER[b.suit];
+    if (a.suit === "wind") return WIND_ORDER[a.value] - WIND_ORDER[b.value];
+    if (a.suit === "dragon") return DRAGON_ORDER[a.value] - DRAGON_ORDER[b.value];
+    return a.value - b.value;
+  });
+  return hand;
+}
+
+export function createDeck(includeFlowers = false) {
+  const deck = [];
+  for (const suit of ["w", "t", "s"]) {
+    for (let value = 1; value <= 9; value += 1) {
+      for (let copy = 0; copy < 4; copy += 1) deck.push({ id: tileSeq++, suit, value });
+    }
+  }
+  for (const value of ["E", "S", "W", "N"]) {
+    for (let copy = 0; copy < 4; copy += 1) deck.push({ id: tileSeq++, suit: "wind", value });
+  }
+  for (const value of ["Z", "F", "B"]) {
+    for (let copy = 0; copy < 4; copy += 1) deck.push({ id: tileSeq++, suit: "dragon", value });
+  }
+  if (includeFlowers) {
+    for (let n = 1; n <= 8; n += 1) deck.push({ id: tileSeq++, suit: "flower", value: `H${n}` });
+  }
+  return deck;
+}
+
+export function shuffle(deck, random = Math.random) {
+  const next = deck.slice();
+  for (let i = next.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    [next[i], next[j]] = [next[j], next[i]];
+  }
+  return next;
+}
+
+/** 每人先派 13 隻。莊家開局再摸第 14 隻，唔喺呢度派。 */
+export function dealHands(wall) {
+  const remaining = wall.slice();
+  const hands = [[], [], [], []];
+  for (let round = 0; round < 13; round += 1) {
+    for (let seat = 0; seat < 4; seat += 1) {
+      const tile = remaining.shift();
+      if (!tile) throw new Error("牌牆唔夠派牌");
+      hands[seat].push(tile);
+    }
+  }
+  hands.forEach((hand) => sortHand(hand));
+  return { hands, wall: remaining };
+}
+
+/**
+ * 牌牆尾 14 隻係嶺上／死牆，普通摸牌唔摸佢。
+ * 槓同花牌補牌先由牆尾抽，同時將死牆保留數減 1。
+ */
+export const DEAD_WALL = 14;
+
+export function liveCount(wall, deadReserve = DEAD_WALL) {
+  return Math.max(0, wall.length - deadReserve);
+}
+
+export function drawLive(wall, deadReserve = DEAD_WALL) {
+  if (liveCount(wall, deadReserve) <= 0) {
+    return { tile: null, wall, deadReserve, exhausted: true };
+  }
+  return { tile: wall[0], wall: wall.slice(1), deadReserve, exhausted: false };
+}
+
+export function drawReplacement(wall, deadReserve = DEAD_WALL) {
+  if (wall.length === 0) return { tile: null, wall, deadReserve, exhausted: true };
+  return {
+    tile: wall[wall.length - 1],
+    wall: wall.slice(0, -1),
+    deadReserve: Math.max(0, deadReserve - 1),
+    exhausted: false,
+  };
+}
+
+export function seatWind(seat, dealerSeat) {
+  const winds = ["東", "南", "西", "北"];
+  return winds[(seat - dealerSeat + 4) % 4];
+}
+
+export function nextWind(wind) {
+  const winds = ["東", "南", "西", "北"];
+  return winds[(winds.indexOf(wind) + 1) % 4];
+}
+
+function countKinds(tiles) {
+  const map = new Map();
+  tiles.forEach((tile) => {
+    const key = tileCode(tile);
+    map.set(key, (map.get(key) || 0) + 1);
+  });
+  return map;
+}
+
+export function canPong(hand, tile) {
+  if (!tile || isFlower(tile)) return false;
+  return hand.filter((item) => sameKind(item, tile)).length >= 2;
+}
+
+export function canMingKong(hand, tile) {
+  if (!tile || isFlower(tile)) return false;
+  return hand.filter((item) => sameKind(item, tile)).length >= 3;
+}
+
+export function concealedKongOptions(hand) {
+  const seen = new Set();
+  const options = [];
+  hand.forEach((tile) => {
+    const key = tileCode(tile);
+    if (seen.has(key) || isFlower(tile)) return;
+    const tiles = hand.filter((item) => sameKind(item, tile));
+    if (tiles.length >= 4) {
+      seen.add(key);
+      options.push({ tiles: tiles.slice(0, 4), code: key });
+    }
+  });
+  return options;
+}
+
+export function addedKongOptions(hand, melds) {
+  const options = [];
+  (melds || []).forEach((meld, meldIndex) => {
+    if (meld.type !== "pong") return;
+    const sample = meld.tiles[0];
+    const tile = hand.find((item) => sameKind(item, sample));
+    if (tile) options.push({ tile, meldIndex, code: tileCode(tile) });
+  });
+  return options;
+}
+
+/**
+ * 上牌只可以係數字牌。回傳每組要用手上邊兩隻（物件係手牌入面嗰張）。
+ * 同一張實體牌可以出現喺唔同組合，因為玩家只會揀其中一組。
+ */
+export function chiCombinations(hand, discardTile) {
+  if (!isSuitTile(discardTile)) return [];
+  const value = discardTile.value;
+  const patterns = [];
+  if (value <= 7) patterns.push([value + 1, value + 2]);
+  if (value >= 2 && value <= 8) patterns.push([value - 1, value + 1]);
+  if (value >= 3) patterns.push([value - 2, value - 1]);
+
+  const combos = [];
+  patterns.forEach((values) => {
+    const used = new Set();
+    const picked = [];
+    for (const needed of values) {
+      const index = hand.findIndex((tile, tileIndex) => (
+        !used.has(tileIndex) && tile.suit === discardTile.suit && tile.value === needed
+      ));
+      if (index < 0) return;
+      used.add(index);
+      picked.push(hand[index]);
+    }
+    combos.push({
+      tiles: picked,
+      values,
+      label: picked.map(tileLabel).join(""),
+    });
+  });
+  return combos;
+}
+
+export function isThirteenOrphans(hand, melds = []) {
+  if (melds.length > 0 || hand.length !== 14) return false;
+  const codes = hand.map(tileCode);
+  const unique = new Set(codes);
+  if (unique.size !== 13) return false;
+  return ORPHANS.every((code) => unique.has(code));
+}
+
+function takeKind(tiles, code, count) {
+  const next = tiles.slice();
+  let removed = 0;
+  for (let i = 0; i < next.length && removed < count; i += 1) {
+    if (tileCode(next[i]) === code) {
+      next.splice(i, 1);
+      i -= 1;
+      removed += 1;
+    }
+  }
+  return removed === count ? next : null;
+}
+
+function takeChi(tiles, first) {
+  if (!isSuitTile(first)) return null;
+  const wanted = [first.value, first.value + 1, first.value + 2];
+  if (wanted[2] > 9) return null;
+  const next = tiles.slice();
+  const picked = [];
+  for (const value of wanted) {
+    const index = next.findIndex((tile) => tile.suit === first.suit && tile.value === value);
+    if (index < 0) return null;
+    picked.push(next.splice(index, 1)[0]);
+  }
+  return { rest: next, tiles: picked };
+}
+
+/**
+ * 列出所有「一對眼 + 若干組」拆法。
+ * 同一手牌可能同時拆到對對糊同順子，計番時取最高嗰種。
+ */
+export function decompose(hand) {
+  const tiles = sortHand(hand.slice());
+  if (tiles.length % 3 !== 2) return [];
+  const results = [];
+  const seenPairs = new Set();
+
+  for (let i = 0; i < tiles.length - 1; i += 1) {
+    if (!sameKind(tiles[i], tiles[i + 1])) continue;
+    const pairCode = tileCode(tiles[i]);
+    if (seenPairs.has(pairCode)) continue;
+    seenPairs.add(pairCode);
+    const rest = tiles.filter((_, index) => index !== i && index !== i + 1);
+    collectSets(rest, [], (sets) => {
+      results.push({
+        pair: [tiles[i], tiles[i + 1]],
+        sets,
+      });
+    });
+  }
+  return results;
+}
+
+function collectSets(tiles, current, emit) {
+  if (tiles.length === 0) {
+    emit(current);
+    return;
+  }
+  const first = tiles[0];
+  const code = tileCode(first);
+  const kindCount = tiles.filter((tile) => tileCode(tile) === code).length;
+  if (kindCount >= 3) {
+    const rest = takeKind(tiles, code, 3);
+    const pungTiles = tiles.filter((tile) => tileCode(tile) === code).slice(0, 3);
+    collectSets(rest, current.concat([{ type: "pong", tiles: pungTiles, concealed: true, added: false }]), emit);
+  }
+  const chi = takeChi(tiles, first);
+  if (chi) {
+    collectSets(chi.rest, current.concat([{ type: "chi", tiles: chi.tiles, concealed: true, added: false }]), emit);
+  }
+}
+
+export function checkWin(hand, melds = []) {
+  if (isThirteenOrphans(hand, melds)) return { win: true, kind: "thirteen" };
+  const needed = 14 - 3 * melds.length;
+  if (hand.length !== needed) return { win: false, kind: null };
+  if (melds.some((meld) => meld.type !== "chi" && meld.type !== "pong" && meld.type !== "kong")) {
+    return { win: false, kind: null };
+  }
+  const found = decompose(hand);
+  if (!found.length) return { win: false, kind: null };
+  return { win: true, kind: "standard" };
+}
+
+function pushFan(list, name, fan, note) {
+  list.push({ name, fan, note });
+}
+
+function suitSummary(tiles) {
+  const suits = new Set();
+  let honor = false;
+  tiles.forEach((tile) => {
+    if (isHonor(tile)) honor = true;
+    else if (isSuitTile(tile)) suits.add(tile.suit);
+  });
+  return { suits, honor };
+}
+
+function scoreComposition(composition, openMelds, ctx) {
+  const breakdown = [];
+  const sets = openMelds.concat(composition.sets);
+  const pair = composition.pair;
+  const allTiles = sets.flatMap((set) => set.tiles).concat(pair);
+
+  const dragonPungs = sets.filter((set) => set.type !== "chi" && set.tiles[0].suit === "dragon");
+  const windPungs = sets.filter((set) => set.type !== "chi" && set.tiles[0].suit === "wind");
+  const pairCode = tileCode(pair[0]);
+  const pairIsDragon = pair[0].suit === "dragon";
+  const pairIsWind = pair[0].suit === "wind";
+  const dragonValues = new Set(dragonPungs.map((set) => set.tiles[0].value));
+  const windValues = new Set(windPungs.map((set) => set.tiles[0].value));
+  // 必須係三種唔同箭牌／四種唔同風，先算大三元大四喜。四組同一隻風唔會誤判成大四喜。
+  const bigThree = dragonValues.size === 3;
+  const littleThree = dragonValues.size === 2 && pairIsDragon && !dragonValues.has(pair[0].value);
+  const bigFour = windValues.size === 4;
+  const littleFour = windValues.size === 3 && pairIsWind && !windValues.has(pair[0].value);
+  const allKongs = sets.length === 4 && sets.every((set) => set.type === "kong");
+  const allPungs = sets.length === 4 && sets.every((set) => set.type === "pong" || set.type === "kong");
+  const allChows = sets.length === 4 && sets.every((set) => set.type === "chi");
+  const { suits, honor } = suitSummary(allTiles);
+  const allHonor = suits.size === 0 && honor;
+  const pureSuit = suits.size === 1 && !honor;
+  const mixedSuit = suits.size === 1 && honor;
+  const allTerminalOrHonor = allTiles.every((tile) => isHonor(tile) || isTerminal(tile));
+  const hasTerminal = allTiles.some((tile) => isTerminal(tile));
+  const pureTerminals = allTiles.every((tile) => isTerminal(tile));
+  const mixedTerminals = allTerminalOrHonor && hasTerminal && honor && !allHonor;
+
+  // 大四喜已經係字一色加對對糊嘅極限形，唔再疊下面嗰啲，避免一副牌計兩次。
+  // 四槓又同時係大四喜（每一門風一槓）只計大四喜，註明已包含十八羅漢。
+  if (bigFour) {
+    const note = allKongs
+      ? "四組不同風牌槓加一對眼。已包含十八羅漢、字一色、對對糊同風牌番，唔再另加。"
+      : "四組不同風牌刻（或槓）加一對眼。已包含字一色、對對糊同風牌番，唔再另加。";
+    pushFan(breakdown, "大四喜", FAN_TABLE.大四喜, note);
+  } else if (allKongs) {
+    pushFan(breakdown, "十八羅漢", FAN_TABLE.十八羅漢, "四槓加一對眼。已包含對對糊，唔再另加對對糊。");
+  }
+
+  if (!bigFour && allHonor) {
+    pushFan(breakdown, "字一色", FAN_TABLE.字一色, "全部係字牌，冇萬筒索。");
+  }
+  if (bigThree) {
+    pushFan(breakdown, "大三元", FAN_TABLE.大三元, "中、發、白各一組刻或槓。三組番牌刻已包含在內，唔再逐隻加番。");
+  } else if (littleThree) {
+    pushFan(breakdown, "小三元", FAN_TABLE.小三元, "兩組三元刻，另一隻三元做眼。兩組番牌刻已包含，眼唔再加番。");
+  }
+  if (!bigFour && littleFour) {
+    pushFan(breakdown, "小四喜", FAN_TABLE.小四喜, "三組風刻，剩低嗰隻風做眼。風牌刻已包含，唔再另加門風／圈風。");
+  }
+  if (pureTerminals) {
+    pushFan(breakdown, "清幺九（清老頭）", FAN_TABLE.清幺九, "每一隻都係一九，冇字牌。單一個花色做唔到四組，所以允許萬筒索混合。已包含對對糊。");
+  } else if (mixedTerminals && !bigFour) {
+    pushFan(breakdown, "混幺九", FAN_TABLE.混幺九, "每一組都係一九或字牌，而且兩類都有。已包含對對糊。全字牌會計字一色，唔再叫混幺九。");
+  }
+  if (pureSuit) {
+    pushFan(breakdown, "清一色", FAN_TABLE.清一色, "只有一個花色，冇字牌。");
+  } else if (mixedSuit && !allHonor) {
+    pushFan(breakdown, "混一色", FAN_TABLE.混一色, "一個花色加字牌。字一色唔會再計混一色。");
+  }
+  if (allPungs && !allKongs && !bigFour && !pureTerminals && !mixedTerminals) {
+    pushFan(breakdown, "對對糊", FAN_TABLE.對對糊, "四組都係刻或槓。十八羅漢、大四喜、清幺九、混幺九已經包含，唔再疊。");
+  }
+  // 平糊近似：四組順子、眼係數字牌、全手冇字牌。未追蹤係咪兩頭聽，註明係近似。
+  if (allChows && !honor && isSuitTile(pair[0])) {
+    pushFan(breakdown, "平糊", FAN_TABLE.平糊, "四順子加數字眼，冇字牌。未核實兩頭聽，係近似；想取消可將 FAN_TABLE.平糊 改 0。");
+  }
+
+  const concealed = openMelds.every((meld) => meld.concealed);
+  if (concealed) {
+    pushFan(breakdown, "門前清", FAN_TABLE.門前清, "冇吃、碰、明槓、加槓。暗槓仍然當門前清。");
+  }
+  if (ctx.isSelfDraw) {
+    pushFan(breakdown, "自摸", FAN_TABLE.自摸, "自己摸入食糊。");
+  }
+  if (ctx.isDealer) {
+    pushFan(breakdown, "莊家", FAN_TABLE.莊家, "食糊嘅人係莊。全統之下三家仍然付同樣分數；如果想改成付分加倍，改 SCORE_TUNING.DEALER_MULTIPLIER，並可將呢項番數改 0。");
+  }
+  if (ctx.isKongDraw && ctx.isSelfDraw) {
+    pushFan(breakdown, "槓上自摸", FAN_TABLE.槓上自摸, "開槓補牌之後用嗰隻補牌自摸。");
+  }
+  if (ctx.isRobKong) {
+    pushFan(breakdown, "搶槓", FAN_TABLE.搶槓, "人家加槓未補牌，用嗰隻槓牌食糊。當作出銃，唔計自摸。全統仍然係三家一齊付。");
+  }
+  if (ctx.isLastLiveTile && ctx.isSelfDraw) {
+    pushFan(breakdown, "海底撈月", FAN_TABLE.海底撈月, "摸最後一隻牌牆活牌自摸。");
+  }
+  if (ctx.isLastLiveTile && !ctx.isSelfDraw) {
+    pushFan(breakdown, "河底撈魚", FAN_TABLE.河底撈魚, "最後一張打出嘅牌食糊。");
+  }
+
+  // 三元四喜已經包咗對應番牌；其餘箭牌刻、門風、圈風先逐項加。
+  if (!bigThree && !littleThree) {
+    dragonPungs.forEach((set) => {
+      pushFan(breakdown, `${tileLabel(set.tiles[0])}刻`, FAN_TABLE.番牌刻, "中、發、白任一組刻或槓一番。");
+    });
+  }
+  if (!bigFour && !littleFour) {
+    const seatCode = CHAR_WIND[ctx.seatWind];
+    const roundCode = CHAR_WIND[ctx.roundWind];
+    windPungs.forEach((set) => {
+      const value = set.tiles[0].value;
+      if (value === seatCode) {
+        pushFan(breakdown, `門風${WIND_CHAR[value]}`, FAN_TABLE.番牌刻, "自己門風嘅刻或槓。");
+      }
+      if (value === roundCode) {
+        pushFan(breakdown, `圈風${WIND_CHAR[value]}`, FAN_TABLE.番牌刻, "本圈圈風嘅刻或槓。圈風同門風係同一隻時加兩番。");
+      }
+    });
+  }
+
+  addFlowerFans(breakdown, ctx);
+  return finishBreakdown(breakdown, pairCode);
+}
+
+function addFlowerFans(breakdown, ctx) {
+  // 花牌關閉時唔獎「無花」，否則每副牌白撈一番，起糊番數會失真。
+  if (!ctx.flowersEnabled) return;
+  const flowers = ctx.flowers || [];
+  if (flowers.length === 0) {
+    pushFan(breakdown, "無花", FAN_TABLE.無花, "本局有花，但食糊者一隻花都冇。");
+    return;
+  }
+  const seatCode = CHAR_WIND[ctx.seatWind];
+  flowers.forEach((flower) => {
+    pushFan(breakdown, `花牌${tileLabel(flower)}`, FAN_TABLE.花牌, "每隻花一番。花牌預設關閉。");
+    if (FLOWER_SEAT[flower.value] === seatCode) {
+      pushFan(breakdown, `正花${tileLabel(flower)}`, FAN_TABLE.正花, "花種對住自己門風，額外一番。");
+    }
+  });
+}
+
+function finishBreakdown(breakdown, pairCode) {
+  const totalFan = breakdown.reduce((sum, item) => sum + item.fan, 0);
+  if (totalFan === 0) {
+    pushFan(breakdown, "雞糊", FAN_TABLE.雞糊, "成副牌冇番。只有起糊設成 0 番先食得。");
+  }
+  return { totalFan, breakdown, pairCode };
+}
+
+function patternNameOf(result) {
+  const priority = [
+    "大四喜",
+    "十三幺",
+    "十八羅漢",
+    "字一色",
+    "清幺九（清老頭）",
+    "大三元",
+    "清一色",
+    "小四喜",
+    "小三元",
+    "混幺九",
+    "對對糊",
+    "混一色",
+    "平糊",
+    "雞糊",
+  ];
+  for (const name of priority) {
+    if (result.breakdown.some((item) => item.name === name)) return name;
+  }
+  if (result.breakdown.some((item) => item.name === "門前清") && result.breakdown.some((item) => item.name === "自摸")) {
+    return "門前清自摸";
+  }
+  const first = result.breakdown.find((item) => item.fan > 0);
+  return first ? first.name : "雞糊";
+}
+
+/**
+ * 計一副已經成立嘅食糊。
+ * 若同一手有多過一種拆法，取番數最高嗰種（對玩家有利，方便之後改番表）。
+ */
+export function calculateFan(ctx) {
+  const hand = ctx.hand || [];
+  const melds = ctx.melds || [];
+  const base = {
+    win: false,
+    kind: null,
+    totalFan: 0,
+    breakdown: [],
+    patternName: "",
+  };
+  if (isThirteenOrphans(hand, melds)) {
+    const breakdown = [];
+    // 十三幺一定門前清，所以唔再另加門前清。自摸、搶槓、海底呢類情況番仍然加，封頂會截住。
+    pushFan(breakdown, "十三幺", FAN_TABLE.十三幺, "門前十三種幺九字牌，其中一種做眼。亦寫十三么。");
+    if (ctx.isSelfDraw) pushFan(breakdown, "自摸", FAN_TABLE.自摸, "十三幺自摸。有啲牌局固定 13 番，可喺呢度刪走。");
+    if (ctx.isDealer) pushFan(breakdown, "莊家", FAN_TABLE.莊家, "莊家十三幺。");
+    if (ctx.isRobKong) pushFan(breakdown, "搶槓", FAN_TABLE.搶槓, "搶槓十三幺，極少見。");
+    if (ctx.isLastLiveTile && ctx.isSelfDraw) pushFan(breakdown, "海底撈月", FAN_TABLE.海底撈月, "海底摸十三幺。");
+    addFlowerFans(breakdown, ctx);
+    const totalFan = breakdown.reduce((sum, item) => sum + item.fan, 0);
+    return { win: true, kind: "thirteen", totalFan, breakdown, patternName: "十三幺" };
+  }
+
+  const needed = 14 - 3 * melds.length;
+  if (hand.length !== needed) return base;
+  const decompositions = decompose(hand);
+  if (!decompositions.length) return base;
+
+  let best = null;
+  decompositions.forEach((composition) => {
+    const scored = scoreComposition(composition, melds, ctx);
+    if (!best || scored.totalFan > best.totalFan) best = scored;
+  });
+  return {
+    win: true,
+    kind: "standard",
+    totalFan: best.totalFan,
+    breakdown: best.breakdown,
+    patternName: patternNameOf(best),
+  };
+}
+
+/**
+ * 全統計分。
+ *
+ * 明星三缺一呢類「全統」同「出銃獨付」唔同：
+ * 無論食出嚟定自摸，其餘三家都付同一個基數，勝家收三家嘅總和。
+ * 出銃嗰位唔會額外多付。
+ *
+ *   scoredFan = min(番數, 封頂)
+ *   若番數 < 起糊番數，legal = false，呼叫方要禁用食糊掣並顯示「未夠番」。
+ *   呢度唔會偷偷把番數抬高去湊夠起糊。
+ *   base = BASE_UNIT × 2^scoredFan     （0 番 = 1 倍底）
+ *   每家付 = base × 自摸倍數 × 莊家倍數
+ *   勝家 = 每家付 × 3
+ *
+ * 預設兩個倍數都係 1，因為自摸同莊家已經各計 1 番。
+ */
+export function calculateScore(fan, isSelfDraw, isDealer, rules = {}) {
+  const minFan = Number.isFinite(rules.minFan) ? rules.minFan : 0;
+  const maxFan = Number.isFinite(rules.maxFan) ? rules.maxFan : 13;
+  const rawFan = Math.max(0, fan | 0);
+  if (rawFan < minFan) {
+    return {
+      legal: false,
+      reason: "未夠番",
+      rawFan,
+      scoredFan: rawFan,
+      capped: false,
+      base: 0,
+      payPerPlayer: 0,
+      winnerGain: 0,
+      selfDrawMultiplier: 1,
+      dealerMultiplier: 1,
+    };
+  }
+  const scoredFan = Math.min(rawFan, maxFan);
+  const capped = rawFan > maxFan;
+  const selfDrawMultiplier = isSelfDraw ? SCORE_TUNING.SELF_DRAW_MULTIPLIER : 1;
+  const dealerMultiplier = isDealer ? SCORE_TUNING.DEALER_MULTIPLIER : 1;
+  const base = SCORE_TUNING.BASE_UNIT * (2 ** scoredFan);
+  const payPerPlayer = Math.round(base * selfDrawMultiplier * dealerMultiplier);
+  return {
+    legal: true,
+    reason: "",
+    rawFan,
+    scoredFan,
+    capped,
+    base,
+    payPerPlayer,
+    winnerGain: payPerPlayer * 3,
+    selfDrawMultiplier,
+    dealerMultiplier,
+  };
+}
+
+export function scoreDeltas(winnerSeat, payPerPlayer) {
+  return [0, 1, 2, 3].map((seat) => (seat === winnerSeat ? payPerPlayer * 3 : -payPerPlayer));
+}
+
+function fanContext(state, seat, hand, extra) {
+  return {
+    hand,
+    melds: state.melds[seat],
+    flowers: state.flowers[seat],
+    flowersEnabled: !!state.rules.includeFlowers,
+    isSelfDraw: !!extra.isSelfDraw,
+    isDealer: seat === state.dealerSeat,
+    isRobKong: !!extra.isRobKong,
+    isKongDraw: !!extra.isKongDraw,
+    isLastLiveTile: !!extra.isLastLiveTile,
+    roundWind: state.roundWind,
+    seatWind: seatWind(seat, state.dealerSeat),
+  };
+}
+
+function removeById(hand, id) {
+  const index = hand.findIndex((tile) => tile.id === id);
+  if (index < 0) return null;
+  return hand.splice(index, 1)[0];
+}
+
+function takeFromWall(state, fromBack) {
+  const draw = fromBack
+    ? drawReplacement(state.wall, state.deadReserve)
+    : drawLive(state.wall, state.deadReserve);
+  if (!draw.tile) return null;
+  state.wall = draw.wall;
+  state.deadReserve = draw.deadReserve;
+  return draw.tile;
+}
+
+function pushLog(state, event) {
+  state.log.push(event);
+  state.eventSeq += 1;
+  event.seq = state.eventSeq;
+}
+
+/**
+ * 開新一局。牌牆同四家手牌只留喺本地狀態；
+ * 畫面要經 viewFor() 攞資料，先保證其他三家手牌唔會畫出牌面。
+ */
+export function createTable(rules, scores = [1000, 1000, 1000, 1000]) {
+  return {
+    rules: {
+      minFan: rules.minFan ?? 2,
+      maxFan: rules.maxFan ?? 8,
+      includeFlowers: !!rules.includeFlowers,
+    },
+    dealerSeat: rules.dealerSeat ?? 0,
+    roundWind: rules.roundWind || "東",
+    roundNumber: rules.roundNumber || 1,
+    scores: scores.slice(),
+    wall: [],
+    deadReserve: DEAD_WALL,
+    hands: [[], [], [], []],
+    melds: [[], [], [], []],
+    rivers: [[], [], [], []],
+    flowers: [[], [], [], []],
+    currentTurn: 0,
+    phase: "idle",
+    drawnTileId: null,
+    kongDraw: false,
+    drewLastLive: false,
+    lastDiscard: null,
+    pending: null,
+    settlement: null,
+    dice: [1, 1, 1],
+    log: [],
+    eventSeq: 0,
+  };
+}
+
+export function beginRound(state, random = Math.random) {
+  const deck = shuffle(createDeck(state.rules.includeFlowers), random);
+  const dealt = dealHands(deck);
+  state.wall = dealt.wall;
+  state.deadReserve = DEAD_WALL;
+  state.hands = dealt.hands;
+  state.melds = [[], [], [], []];
+  state.rivers = [[], [], [], []];
+  state.flowers = [[], [], [], []];
+  state.currentTurn = state.dealerSeat;
+  state.phase = "dice";
+  state.drawnTileId = null;
+  state.kongDraw = false;
+  state.drewLastLive = false;
+  state.lastDiscard = null;
+  state.pending = null;
+  state.settlement = null;
+  state.log = [];
+  state.dice = [1, 2, 3].map(() => 1 + Math.floor(random() * 6));
+  pushLog(state, { type: "dice", dice: state.dice.slice() });
+  // 起手摸到花就翻開，再由牆尾補回數字／字牌。花牌唔會留喺手牌。
+  replaceDealtFlowers(state);
+  return state;
+}
+
+function replaceDealtFlowers(state) {
+  for (let seat = 0; seat < 4; seat += 1) {
+    let guard = 0;
+    while (guard < 16) {
+      guard += 1;
+      const index = state.hands[seat].findIndex((tile) => isFlower(tile));
+      if (index < 0) break;
+      const flower = state.hands[seat].splice(index, 1)[0];
+      state.flowers[seat].push(flower);
+      pushLog(state, { type: "flower", seat, tile: tileCode(flower), label: tileLabel(flower) });
+      const replacement = takeFromWall(state, true);
+      if (!replacement) {
+        declareDraw(state);
+        return;
+      }
+      state.hands[seat].push(replacement);
+    }
+    sortHand(state.hands[seat]);
+  }
+}
+
+/** 骰仔動畫完結先摸莊家第一隻。 */
+export function finishDice(state) {
+  if (state.phase !== "dice") return state;
+  return drawTo(state, state.dealerSeat, false);
+}
+
+function drawTo(state, seat, fromBack) {
+  let tile = takeFromWall(state, fromBack);
+  if (!tile) return declareDraw(state);
+  let guard = 0;
+  while (isFlower(tile) && guard < 16) {
+    guard += 1;
+    state.flowers[seat].push(tile);
+    pushLog(state, { type: "flower", seat, tile: tileCode(tile), label: tileLabel(tile) });
+    tile = takeFromWall(state, true);
+    if (!tile) return declareDraw(state);
+  }
+  state.hands[seat].push(tile);
+  state.currentTurn = seat;
+  state.drawnTileId = tile.id;
+  state.kongDraw = fromBack;
+  state.drewLastLive = !fromBack && liveCount(state.wall, state.deadReserve) === 0;
+  state.phase = "discard";
+  state.pending = null;
+  pushLog(state, { type: "draw", seat, fromBack });
+  return state;
+}
+
+export function legalSelfActions(state, seat) {
+  const none = {
+    canWin: false,
+    winBlocked: false,
+    totalFan: 0,
+    patternName: "",
+    breakdown: [],
+    concealedKongs: [],
+    addedKongs: [],
+    canDiscard: false,
+  };
+  if (state.phase !== "discard" || state.currentTurn !== seat || state.settlement) return none;
+  const hand = state.hands[seat];
+  const fan = calculateFan(fanContext(state, seat, hand, {
+    isSelfDraw: true,
+    isKongDraw: state.kongDraw,
+    isLastLiveTile: state.drewLastLive && !state.kongDraw,
+  }));
+  const score = calculateScore(fan.totalFan, true, seat === state.dealerSeat, state.rules);
+  return {
+    canWin: !!(fan.win && score.legal),
+    winBlocked: !!(fan.win && !score.legal),
+    totalFan: fan.totalFan,
+    patternName: fan.patternName,
+    breakdown: fan.breakdown,
+    concealedKongs: concealedKongOptions(hand),
+    addedKongs: addedKongOptions(hand, state.melds[seat]),
+    canDiscard: true,
+  };
+}
+
+export function discardById(state, seat, tileId) {
+  if (state.phase !== "discard" || state.currentTurn !== seat) {
+    return { ok: false, reason: "而家唔係你出牌" };
+  }
+  const index = state.hands[seat].findIndex((item) => item.id === tileId);
+  if (index < 0 || isFlower(state.hands[seat][index])) return { ok: false, reason: "搵唔到要打嘅牌" };
+  const tile = state.hands[seat].splice(index, 1)[0];
+  sortHand(state.hands[seat]);
+  state.rivers[seat].push(tile);
+  state.lastDiscard = { seat, tile };
+  state.drawnTileId = null;
+  state.phase = "claim";
+  pushLog(state, { type: "discard", seat, tile: tileCode(tile), label: tileLabel(tile) });
+  state.pending = {
+    kind: "discard",
+    tile,
+    fromSeat: seat,
+    meldIndex: null,
+    claims: buildClaims(state, seat, tile, "discard"),
+  };
+  resolveClaims(state);
+  return { ok: true };
+}
+
+function buildClaims(state, fromSeat, tile, kind) {
+  const claims = [];
+  for (let step = 1; step <= 3; step += 1) {
+    const seat = (fromSeat + step) % 4;
+    const hand = state.hands[seat];
+    const trial = hand.concat([tile]);
+    const fan = calculateFan(fanContext(state, seat, trial, {
+      isSelfDraw: false,
+      isRobKong: kind === "rob",
+      isKongDraw: false,
+      isLastLiveTile: kind === "discard" && state.drewLastLive && !state.kongDraw,
+    }));
+    const score = calculateScore(fan.totalFan, false, seat === state.dealerSeat, state.rules);
+    const chiCombos = kind === "discard" && step === 1 ? chiCombinations(hand, tile) : [];
+    const actions = [];
+    if (fan.win && score.legal) actions.push("win");
+    else if (fan.win) actions.push("win-low");
+    if (kind === "discard") {
+      if (canMingKong(hand, tile)) actions.push("kong");
+      if (canPong(hand, tile)) actions.push("pong");
+      if (chiCombos.length) actions.push("chi");
+    }
+    claims.push({
+      seat,
+      actions,
+      chiCombos,
+      totalFan: fan.win ? fan.totalFan : 0,
+      patternName: fan.patternName || "",
+      response: null,
+    });
+  }
+  return claims;
+}
+
+export function openClaims(state) {
+  if (!state.pending) return [];
+  return state.pending.claims.filter((claim) => claim.response == null);
+}
+
+export function answerClaim(state, seat, response) {
+  const claim = state.pending && state.pending.claims.find((item) => item.seat === seat);
+  if (!claim || claim.response) return { ok: false, reason: "冇呢個回應" };
+  const action = response.action;
+  if (action !== "pass" && !claim.actions.includes(action)) {
+    return { ok: false, reason: action === "win" ? "未夠番" : "唔可以咁樣食" };
+  }
+  if (action === "chi") {
+    const combo = response.combo;
+    const ok = claim.chiCombos.some((item) => item.tiles.every((tile, index) => tile.id === combo.tiles[index].id));
+    if (!ok) return { ok: false, reason: "上牌組合唔啱" };
+  }
+  claim.response = response;
+  resolveClaims(state);
+  return { ok: true };
+}
+
+function actionRank(action) {
+  if (action === "win") return 3;
+  if (action === "kong" || action === "pong") return 2;
+  if (action === "chi") return 1;
+  return 0;
+}
+
+/**
+ * 由近到遠處理回應。
+ * 未回應但已經唔會改變結果嘅座位會自動過（例如前面已經有人食糊）。
+ * 未夠番會停低等玩家自己撳「過」，等畫面顯示到「未夠番」。
+ */
+export function resolveClaims(state) {
+  if (!state.pending || state.phase === "settlement") return state;
+  let best = 0;
+  for (const claim of state.pending.claims) {
+    if (claim.response) {
+      best = Math.max(best, actionRank(claim.response.action));
+      continue;
+    }
+    const possible = claim.actions.reduce((max, action) => Math.max(max, actionRank(action)), 0);
+    const showShort = claim.actions.includes("win-low") && best === 0 && possible === 0;
+    if (possible > best || showShort) return state;
+    claim.response = { action: "pass" };
+  }
+  finalizeClaims(state);
+  return state;
+}
+
+function finalizeClaims(state) {
+  const claims = state.pending.claims;
+  const chosen = (action) => claims.find((claim) => claim.response && claim.response.action === action);
+  const win = chosen("win");
+  if (win) return applyWin(state, win.seat, false);
+  const kong = chosen("kong");
+  if (kong) return applyMingKong(state, kong.seat);
+  const pong = chosen("pong");
+  if (pong) return applyExposedMeld(state, pong.seat, "pong", 2);
+  const chi = chosen("chi");
+  if (chi) return applyChi(state, chi.seat, chi.response.combo);
+  if (state.pending.kind === "rob") return finishAddedKong(state);
+  return advanceAndDraw(state);
+}
+
+function takeDiscardOffRiver(state) {
+  const from = state.pending.fromSeat;
+  const river = state.rivers[from];
+  const tile = state.pending.tile;
+  const index = river.findIndex((item) => item.id === tile.id);
+  if (index >= 0) river.splice(index, 1);
+  return tile;
+}
+
+function applyExposedMeld(state, seat, type, removeCount) {
+  const tile = takeDiscardOffRiver(state);
+  const taken = [];
+  for (let i = 0; i < removeCount; i += 1) {
+    const index = state.hands[seat].findIndex((item) => sameKind(item, tile));
+    if (index < 0) return { ok: false, reason: "手牌唔夠碰" };
+    taken.push(state.hands[seat].splice(index, 1)[0]);
+  }
+  const tiles = sortHand([tile, ...taken]);
+  state.melds[seat].push({ type, tiles, concealed: false, added: false });
+  pushLog(state, { type, seat, tiles: tiles.map(tileCode), labels: tiles.map(tileLabel) });
+  afterMeld(state, seat, type === "kong");
+  return state;
+}
+
+function applyMingKong(state, seat) {
+  return applyExposedMeld(state, seat, "kong", 3);
+}
+
+function applyChi(state, seat, combo) {
+  const tile = takeDiscardOffRiver(state);
+  const taken = [];
+  combo.tiles.forEach((need) => {
+    const removed = removeById(state.hands[seat], need.id);
+    if (removed) taken.push(removed);
+  });
+  if (taken.length !== 2) return { ok: false, reason: "上牌失敗" };
+  const tiles = sortHand([tile, ...taken]);
+  state.melds[seat].push({ type: "chi", tiles, concealed: false, added: false });
+  pushLog(state, { type: "chi", seat, tiles: tiles.map(tileCode), labels: tiles.map(tileLabel) });
+  afterMeld(state, seat, false);
+  return state;
+}
+
+function afterMeld(state, seat, replacement) {
+  state.currentTurn = seat;
+  state.lastDiscard = null;
+  state.pending = null;
+  state.drawnTileId = null;
+  state.kongDraw = false;
+  if (replacement) {
+    drawTo(state, seat, true);
+    return;
+  }
+  state.phase = "discard";
+}
+
+export function declareConcealedKong(state, seat, tileCodeWanted) {
+  const actions = legalSelfActions(state, seat);
+  const option = actions.concealedKongs.find((item) => item.code === tileCodeWanted);
+  if (!option) return { ok: false, reason: "唔可以暗槓" };
+  option.tiles.forEach((tile) => removeById(state.hands[seat], tile.id));
+  const tiles = sortHand(option.tiles.slice());
+  state.melds[seat].push({ type: "kong", tiles, concealed: true, added: false });
+  pushLog(state, { type: "concealed_kong", seat, tiles: tiles.map(tileCode) });
+  drawTo(state, seat, true);
+  return { ok: true };
+}
+
+export function declareAddedKong(state, seat, code) {
+  const actions = legalSelfActions(state, seat);
+  const option = actions.addedKongs.find((item) => item.code === code);
+  if (!option) return { ok: false, reason: "唔可以加槓" };
+  state.phase = "rob";
+  state.pending = {
+    kind: "rob",
+    tile: option.tile,
+    fromSeat: seat,
+    meldIndex: option.meldIndex,
+    claims: buildClaims(state, seat, option.tile, "rob"),
+  };
+  pushLog(state, { type: "added_kong_offer", seat, tile: code, label: tileLabel(option.tile) });
+  resolveClaims(state);
+  return { ok: true };
+}
+
+function finishAddedKong(state) {
+  const { tile, fromSeat, meldIndex } = state.pending;
+  const removed = removeById(state.hands[fromSeat], tile.id);
+  if (!removed) return declareDraw(state);
+  const meld = state.melds[fromSeat][meldIndex];
+  meld.tiles = sortHand(meld.tiles.concat([removed]));
+  meld.type = "kong";
+  meld.added = true;
+  meld.concealed = false;
+  pushLog(state, { type: "added_kong", seat: fromSeat, tiles: meld.tiles.map(tileCode) });
+  state.pending = null;
+  drawTo(state, fromSeat, true);
+  return state;
+}
+
+export function declareSelfWin(state, seat) {
+  const actions = legalSelfActions(state, seat);
+  if (!actions.canWin) return { ok: false, reason: actions.winBlocked ? "未夠番" : "未食到" };
+  return applyWin(state, seat, true);
+}
+
+function applyWin(state, seat, isSelfDraw) {
+  const rob = !isSelfDraw && state.pending && state.pending.kind === "rob";
+  let winningTile = null;
+  if (!isSelfDraw) {
+    winningTile = rob ? state.pending.tile : state.pending.tile;
+    if (rob) {
+      removeById(state.hands[state.pending.fromSeat], winningTile.id);
+    } else {
+      takeDiscardOffRiver(state);
+    }
+    state.hands[seat].push(winningTile);
+  }
+  const fan = calculateFan(fanContext(state, seat, state.hands[seat], {
+    isSelfDraw,
+    isRobKong: rob,
+    isKongDraw: isSelfDraw && state.kongDraw,
+    isLastLiveTile: !rob && state.drewLastLive && !state.kongDraw,
+  }));
+  const score = calculateScore(fan.totalFan, isSelfDraw, seat === state.dealerSeat, state.rules);
+  if (!score.legal) return { ok: false, reason: "未夠番" };
+  const deltas = scoreDeltas(seat, score.payPerPlayer);
+  deltas.forEach((delta, index) => {
+    state.scores[index] += delta;
+  });
+  state.settlement = {
+    kind: "win",
+    winnerSeat: seat,
+    isSelfDraw,
+    isRobKong: rob,
+    patternName: fan.patternName,
+    breakdown: fan.breakdown,
+    rawFan: score.rawFan,
+    scoredFan: score.scoredFan,
+    capped: score.capped,
+    payPerPlayer: score.payPerPlayer,
+    winnerGain: score.winnerGain,
+    deltas,
+    scores: state.scores.slice(),
+    hand: state.hands[seat].map(tileCode),
+    melds: state.melds[seat].map((meld) => ({
+      type: meld.type,
+      concealed: meld.concealed,
+      tiles: meld.tiles.map(tileCode),
+    })),
+  };
+  state.phase = "settlement";
+  state.pending = null;
+  state.drawnTileId = null;
+  pushLog(state, {
+    type: isSelfDraw ? "self_draw" : "win",
+    seat,
+    patternName: fan.patternName,
+    rawFan: score.rawFan,
+    scoredFan: score.scoredFan,
+    capped: score.capped,
+  });
+  return { ok: true };
+}
+
+function declareDraw(state) {
+  state.phase = "settlement";
+  state.pending = null;
+  state.settlement = {
+    kind: "draw",
+    winnerSeat: null,
+    deltas: [0, 0, 0, 0],
+    scores: state.scores.slice(),
+    patternName: "流局",
+    breakdown: [],
+    rawFan: 0,
+    scoredFan: 0,
+    capped: false,
+  };
+  pushLog(state, { type: "draw_game" });
+  return state;
+}
+
+function advanceAndDraw(state) {
+  const next = (state.currentTurn + 1) % 4;
+  state.pending = null;
+  state.lastDiscard = null;
+  if (liveCount(state.wall, state.deadReserve) <= 0) return declareDraw(state);
+  return drawTo(state, next, false);
+}
+
+export function prepareNextRound(state) {
+  const winner = state.settlement && state.settlement.kind === "win" ? state.settlement.winnerSeat : null;
+  const adv = advanceDealer(state, winner);
+  state.dealerSeat = adv.dealerSeat;
+  state.roundWind = adv.roundWind;
+  state.roundNumber = adv.roundNumber;
+  return state;
+}
+
+/**
+ * 只俾畫面用。其他座位得手牌張數，冇牌面；牌牆完全唔出現。
+ * 離線局嘅完整手牌仍然喺 state 入面俾 AI 計，但唔經呢個函數出街。
+ */
+export function viewFor(state, viewerSeat) {
+  const mine = state.hands[viewerSeat] || [];
+  return {
+    mySeat: viewerSeat,
+    dealerSeat: state.dealerSeat,
+    roundWind: state.roundWind,
+    roundNumber: state.roundNumber,
+    rules: state.rules,
+    scores: state.scores.slice(),
+    currentTurn: state.currentTurn,
+    phase: state.phase,
+    dice: state.dice.slice(),
+    tilesLeft: liveCount(state.wall, state.deadReserve),
+    handCounts: state.hands.map((hand) => hand.length),
+    myHand: mine.map((tile) => ({ ...tile })),
+    drawnTileId: state.currentTurn === viewerSeat ? state.drawnTileId : null,
+    melds: state.melds.map((list, seat) => list.map((meld) => ({
+      type: meld.type,
+      concealed: !!meld.concealed,
+      added: !!meld.added,
+      // 暗槓對其他座位只係牌背，牌面唔好出現喺畫面資料入面。
+      tiles: meld.concealed && seat !== viewerSeat ? [] : meld.tiles.map((tile) => ({ ...tile })),
+    }))),
+    rivers: state.rivers.map((river) => river.map((tile) => ({ ...tile }))),
+    flowers: state.flowers.map((list) => list.map((tile) => ({ ...tile }))),
+    lastDiscard: state.lastDiscard
+      ? { seat: state.lastDiscard.seat, tile: { ...state.lastDiscard.tile } }
+      : null,
+    selfActions: legalSelfActions(state, viewerSeat),
+    claim: claimView(state, viewerSeat),
+    settlement: state.settlement ? { ...state.settlement, deltas: state.settlement.deltas.slice() } : null,
+    eventSeq: state.eventSeq,
+    log: state.log.slice(),
+  };
+}
+
+function claimView(state, viewerSeat) {
+  if (!state.pending) return null;
+  const mine = state.pending.claims.find((claim) => claim.seat === viewerSeat && !claim.response);
+  if (!mine) return null;
+  return {
+    kind: state.pending.kind,
+    tile: { ...state.pending.tile },
+    fromSeat: state.pending.fromSeat,
+    actions: mine.actions.slice(),
+    totalFan: mine.totalFan,
+    patternName: mine.patternName,
+    chiCombos: mine.chiCombos.map((combo) => ({
+      label: combo.label,
+      tiles: combo.tiles.map((tile) => ({ ...tile })),
+    })),
+  };
+}
+
+export function countTiles(state) {
+  const meldCount = state.melds.reduce((sum, list) => sum + list.reduce((inner, meld) => inner + meld.tiles.length, 0), 0);
+  const handCount = state.hands.reduce((sum, hand) => sum + hand.length, 0);
+  const riverCount = state.rivers.reduce((sum, river) => sum + river.length, 0);
+  const flowerCount = state.flowers.reduce((sum, list) => sum + list.length, 0);
+  return state.wall.length + handCount + meldCount + riverCount + flowerCount;
+}
+
+/** 連莊：莊家食糊或者流局，莊家唔過。閒家食糊先過莊；過完一圈先轉圈風。 */
+export function advanceDealer(state, winnerSeat) {
+  const drawGame = winnerSeat == null;
+  const dealerWon = winnerSeat === state.dealerSeat;
+  if (drawGame || dealerWon) {
+    return { ...state, renchan: true };
+  }
+  const dealerSeat = (state.dealerSeat + 1) % 4;
+  let roundWind = state.roundWind;
+  let roundNumber = state.roundNumber;
+  if (dealerSeat === 0) {
+    roundWind = nextWind(state.roundWind);
+    roundNumber += 1;
+  }
+  return { dealerSeat, roundWind, roundNumber, renchan: false };
+}
