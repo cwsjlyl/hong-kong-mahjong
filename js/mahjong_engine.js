@@ -835,7 +835,12 @@ function pushLog(state, event) {
  * 開新一局。牌牆同四家手牌只留喺本地狀態；
  * 畫面要經 viewFor() 攞資料，先保證其他三家手牌唔會畫出牌面。
  */
-export function createTable(rules, scores = [1000, 1000, 1000, 1000]) {
+export const STARTING_SCORE = 1000;
+export function startingScores() {
+  return [STARTING_SCORE, STARTING_SCORE, STARTING_SCORE, STARTING_SCORE];
+}
+
+export function createTable(rules, scores = startingScores()) {
   return {
     rules: normalizeRules(rules),
     dealerSeat: rules.dealerSeat ?? 0,
@@ -1453,19 +1458,44 @@ function applyWin(state, seat, isSelfDraw) {
   return { ok: true };
 }
 
-function declareDraw(state) {
+function kongPayoutSummary(state) {
+  const events = (state.log || []).filter((event) => event.type === "kong_payout");
+  const deltas = [0, 0, 0, 0];
+  const breakdown = [];
+  events.forEach((event) => {
+    const row = event.deltas || [];
+    row.forEach((delta, seat) => {
+      deltas[seat] += delta || 0;
+    });
+    breakdown.push({
+      name: event.kind === "ming" ? "明槓" : event.kind === "added" ? "補槓" : "暗槓",
+      fan: 0,
+      points: event.deltas ? event.deltas[event.seat] || 0 : 0,
+      note: event.note || "",
+    });
+  });
+  return { deltas, breakdown };
+}
+
+/** 牌牆摸完、無人食糊：流局。跑馬仔會帶出本局已即時計過嘅開槓分（不再重複加減）。 */
+export function declareDraw(state) {
+  const pao = isPaoMaZai(state.rules);
+  const payout = pao ? kongPayoutSummary(state) : { deltas: [0, 0, 0, 0], breakdown: [] };
   state.phase = "settlement";
   state.pending = null;
+  state.drawnTileId = null;
   state.settlement = {
     kind: "draw",
+    variant: pao ? "paomazi" : (state.rules && state.rules.variant) || "hk",
     winnerSeat: null,
-    deltas: [0, 0, 0, 0],
+    deltas: payout.deltas.slice(),
     scores: state.scores.slice(),
     patternName: "流局",
-    breakdown: [],
+    breakdown: payout.breakdown,
     rawFan: 0,
     scoredFan: 0,
     capped: false,
+    winnerGain: 0,
   };
   pushLog(state, { type: "draw_game" });
   return state;
@@ -1553,6 +1583,61 @@ export function countTiles(state) {
   const riverCount = state.rivers.reduce((sum, river) => sum + river.length, 0);
   const flowerCount = state.flowers.reduce((sum, list) => sum + list.length, 0);
   return state.wall.length + handCount + meldCount + riverCount + flowerCount;
+}
+
+const SUIT_CODES = ["w", "t", "s"].flatMap((suit) => Array.from({ length: 9 }, (_, i) => `${i + 1}${suit}`));
+const HONOR_CODES = ["E", "S", "W", "N", "Z", "F", "B"];
+const FLOWER_CODES = ["H1", "H2", "H3", "H4", "H5", "H6", "H7", "H8"];
+
+function inventoryCodeOf(tile) {
+  return typeof tile === "string" ? tile : tileCode(tile);
+}
+
+function pushInventoryTiles(counts, tiles) {
+  (tiles || []).forEach((tile) => {
+    if (!tile) return;
+    const code = inventoryCodeOf(tile);
+    counts[code] = (counts[code] || 0) + 1;
+  });
+}
+
+/** 統計牆／手牌／副露／河牌／花牌每一種嘅實際隻數。 */
+export function tileInventory(state) {
+  const counts = {};
+  pushInventoryTiles(counts, state.wall);
+  (state.hands || []).forEach((hand) => pushInventoryTiles(counts, hand));
+  (state.melds || []).forEach((list) => {
+    (list || []).forEach((meld) => pushInventoryTiles(counts, meld.tiles));
+  });
+  (state.rivers || []).forEach((river) => pushInventoryTiles(counts, river));
+  (state.flowers || []).forEach((list) => pushInventoryTiles(counts, list));
+  return counts;
+}
+
+export function inventoryViolations(state, rules = state.rules || {}) {
+  const includeFlowers = !!normalizeRules(rules).includeFlowers;
+  const counts = tileInventory(state);
+  const violations = [];
+  const expect = (code, expected) => {
+    const count = counts[code] || 0;
+    if (count !== expected) violations.push({ code, count, expected });
+  };
+  SUIT_CODES.forEach((code) => expect(code, 4));
+  HONOR_CODES.forEach((code) => expect(code, 4));
+  FLOWER_CODES.forEach((code) => expect(code, includeFlowers ? 1 : 0));
+  const extras = Object.keys(counts).filter((code) => !SUIT_CODES.includes(code) && !HONOR_CODES.includes(code) && !FLOWER_CODES.includes(code));
+  extras.forEach((code) => violations.push({ code, count: counts[code], expected: 0 }));
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  const expectedTotal = includeFlowers ? 144 : 136;
+  if (total !== expectedTotal) violations.push({ code: "*", count: total, expected: expectedTotal });
+  return violations;
+}
+
+export function handFingerprint(hand) {
+  return (hand || [])
+    .map((tile) => `${tile.id}:${tileCode(tile)}`)
+    .sort()
+    .join(",");
 }
 
 /** 連莊：莊家食糊或者流局，莊家唔過。閒家食糊先過莊；過完一圈先轉圈風。 */

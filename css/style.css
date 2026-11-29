@@ -1381,11 +1381,65 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   height: 28px;
 }
 
-/* 最新打出嗰張河牌高亮提示 */
+/* 最新打出嗰張河牌高亮提示（同枱中心最新出牌黃框分開，亦唔用 claim-hint） */
 .tile.last-discard {
-  outline: 2px solid var(--gold);
-  box-shadow: 0 0 10px rgba(255, 193, 7, 0.95);
+  outline: 2px solid #ffd54f;
+  outline-offset: 1px;
+  box-shadow: 0 0 8px rgba(255, 193, 7, 0.85);
 }
+
+/* t148：枱中心「最新出牌」黃框。只標示當下最新打出嗰隻，唔係可碰／上提示。 */
+.latest-discard-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  margin: 2px 0 1px;
+  max-width: 100%;
+}
+.latest-discard-wrap[hidden] { display: none !important; }
+.latest-discard-label {
+  color: #ffe082;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  line-height: 1.1;
+}
+.latest-discard-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border: 3px solid #ffd54f;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  box-shadow:
+    0 0 0 1px #fff59d,
+    0 0 10px rgba(255, 193, 7, 0.85);
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: visible;
+}
+.latest-discard-frame .tile,
+.latest-discard-frame .tile.small {
+  width: 28px;
+  height: 38px;
+  outline: none;
+  box-shadow: none;
+  margin: 0;
+}
+.draw-banner {
+  font-family: var(--font-serif);
+  font-size: 28px;
+  font-weight: 800;
+  color: #ffd54f;
+  letter-spacing: 8px;
+  line-height: 1.1;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+  padding: 4px 8px;
+}
+.draw-banner[hidden] { display: none !important; }
 
 /* ==================== 自家底部木飾操作台與手牌區 ==================== */
 .hand-dock {
@@ -2293,4 +2347,40 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
     gap: 0;
   }
   .table-center strong { font-size: 13px; }
+}
+
+
+/* t148：窄螢幕／橫置時，枱中心黃框同流局字唔好遮牌、唔好溢出資訊盤 */
+@media (max-width: 900px) {
+  .latest-discard-frame .tile,
+  .latest-discard-frame .tile.small {
+    width: 24px;
+    height: 33px;
+  }
+  .latest-discard-frame { padding: 2px; border-width: 3px; }
+  .draw-banner { font-size: 22px; letter-spacing: 6px; }
+}
+@media (max-width: 600px), (max-height: 500px) {
+  .latest-discard-label { font-size: 9px; }
+  .latest-discard-frame .tile,
+  .latest-discard-frame .tile.small {
+    width: 20px;
+    height: 28px;
+  }
+  .latest-discard-frame { padding: 2px; border-width: 2px; border-radius: 5px; }
+  .draw-banner { font-size: 18px; letter-spacing: 4px; padding: 2px 4px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .latest-discard-wrap { margin: 0; gap: 1px; flex: 1 0 100%; }
+  .draw-banner { font-size: 16px; letter-spacing: 3px; flex: 1 0 100%; }
+  /* 矮橫屏時南河容易疊上資訊盤；最新出牌黃框同流局字要保持睇得見，但盤本身唔好蓋住其他河牌 */
+  .latest-discard-wrap,
+  .latest-discard-frame,
+  .draw-banner {
+    position: relative;
+    z-index: 6;
+  }
+  .center.dice-settled .river-pos.south {
+    max-width: 48%;
+  }
 }
