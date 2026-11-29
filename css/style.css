@@ -392,12 +392,12 @@ main {
   display: block;
 }
 
-/* ==================== 大廳畫面（漫畫背景 lobby-manga.png） ==================== */
+/* ==================== 大廳畫面（Gemini 明亮背景 lobby-bright.png） ==================== */
 #screen-lobby {
   position: relative;
   background:
-    linear-gradient(180deg, rgba(16, 7, 4, 0.32) 0%, rgba(16, 7, 4, 0.62) 45%, rgba(14, 8, 5, 0.86) 100%),
-    url("../assets/ui/lobby-manga.png") center top / cover no-repeat;
+    linear-gradient(180deg, rgba(28, 16, 8, 0.12) 0%, rgba(24, 12, 6, 0.22) 38%, rgba(16, 8, 5, 0.48) 100%),
+    url("../assets/ui/lobby-bright.png") center top / cover no-repeat;
 }
 
 .lobby-wrap {
@@ -453,8 +453,10 @@ main {
   margin: 0;
   font-size: clamp(13px, 2.2vw, 16px);
   font-weight: 700;
-  color: #ffe0b2;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+  color: #fff6df;
+  text-shadow:
+    0 1px 0 #5a2a10,
+    0 2px 8px rgba(0, 0, 0, 0.85);
 }
 
 .lobby {
@@ -548,6 +550,49 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   height: 20px;
   accent-color: var(--gold);
 }
+
+
+.ai-level-field {
+  margin: 10px 0 4px;
+}
+.ai-level-field > label {
+  display: block;
+  margin: 0 0 6px;
+  color: #f5e2c8;
+  font-weight: 800;
+}
+.ai-level-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ai-level-btn {
+  min-height: 36px;
+  min-width: 64px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 213, 79, 0.45);
+  background: rgba(20, 10, 6, 0.45);
+  color: #f5e2c8;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ai-level-btn.selected {
+  background: linear-gradient(180deg, #f3d07a, #c9962a);
+  color: #3b2208;
+  border-color: #ffe9a3;
+}
+.ai-level-btn:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+.ai-level-field.is-locked .ai-level-btn:not(.selected) {
+  opacity: 0.55;
+}
+#wait-ai-level {
+  margin: 8px 0 12px;
+}
+
 
 .avatar-grid {
   display: grid;
@@ -658,11 +703,117 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   text-align: center;
 }
 
+
+/* ==================== 大廳空白按鍵框（Gemini 框 + 網頁文字） ==================== */
+#screen-lobby .btn-frame {
+  position: relative;
+  isolation: isolate;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  filter: drop-shadow(0 5px 8px rgba(40, 16, 4, 0.45));
+  -webkit-tap-highlight-color: transparent;
+}
+
+#screen-lobby .btn-frame:hover {
+  filter: drop-shadow(0 6px 10px rgba(40, 16, 4, 0.5)) brightness(1.06);
+}
+
+#screen-lobby .btn-frame:active {
+  filter: drop-shadow(0 3px 5px rgba(40, 16, 4, 0.4)) brightness(0.97);
+}
+
+#screen-lobby #btn-quick.btn-frame-quick {
+  min-height: 86px;
+  padding: 22px 58px 26px;
+  color: #3b2208;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  text-shadow: 0 1px 0 rgba(255, 248, 220, 0.75);
+  background-image: url("../assets/ui/btn-frame-quick.png");
+}
+
+#screen-lobby #btn-create.btn-frame-create {
+  min-height: 74px;
+  padding: 16px 72px 18px;
+  color: #fff8e1;
+  font-weight: 900;
+  text-shadow: 0 1px 2px rgba(80, 0, 0, 0.65);
+  background-image: url("../assets/ui/btn-frame-create.png");
+}
+
+#screen-lobby #btn-join.btn-frame-join {
+  flex: 0 0 auto;
+  min-width: 136px;
+  min-height: 50px;
+  padding: 8px 22px 10px;
+  color: #3b2208;
+  font-weight: 900;
+  text-shadow: 0 1px 0 rgba(255, 248, 220, 0.7);
+  background-image: url("../assets/ui/btn-frame-join.png");
+}
+
+#lobby-ai-level .ai-level-btn,
+#wait-ai-level .ai-level-btn {
+  min-height: 44px;
+  min-width: 86px;
+  padding: 6px 18px 8px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 100%;
+  color: #3b2208;
+  font-weight: 900;
+  text-shadow: 0 1px 0 rgba(255, 248, 220, 0.6);
+  filter: grayscale(0.12) brightness(0.92);
+  opacity: 0.92;
+}
+
+#lobby-ai-level .ai-level-btn[data-level="魚腩"],
+#wait-ai-level .ai-level-btn[data-level="魚腩"] {
+  background-image: url("../assets/ui/btn-frame-level-fish.png");
+}
+
+#lobby-ai-level .ai-level-btn[data-level="正常"],
+#wait-ai-level .ai-level-btn[data-level="正常"] {
+  background-image: url("../assets/ui/btn-frame-level-normal.png");
+}
+
+#lobby-ai-level .ai-level-btn[data-level="雀神"],
+#wait-ai-level .ai-level-btn[data-level="雀神"] {
+  min-height: 52px;
+  min-width: 96px;
+  padding: 10px 22px 12px;
+  background-image: url("../assets/ui/btn-frame-level-god.png");
+  color: #3a220c;
+}
+
+#lobby-ai-level .ai-level-btn.selected,
+#wait-ai-level .ai-level-btn.selected {
+  color: #2a1604;
+  filter: grayscale(0) brightness(1.08) drop-shadow(0 0 7px rgba(255, 213, 79, 0.85));
+  opacity: 1;
+  transform: translateY(-1px) scale(1.04);
+}
+
+#lobby-ai-level .ai-level-btn:disabled,
+#wait-ai-level .ai-level-btn:disabled {
+  filter: grayscale(0.2) brightness(0.95);
+}
+
+
 /* ==================== 等候室畫面 ==================== */
 #screen-waiting {
   background:
-    linear-gradient(180deg, rgba(18, 8, 5, 0.72), rgba(18, 8, 5, 0.88)),
-    url("../assets/ui/lobby-manga.png") center / cover no-repeat;
+    linear-gradient(180deg, rgba(18, 8, 5, 0.42), rgba(18, 8, 5, 0.68)),
+    url("../assets/ui/lobby-bright.png") center / cover no-repeat;
 }
 
 .waiting {
@@ -1085,6 +1236,28 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   gap: 6px;
   min-height: 28px;
   margin: 3px 0;
+}
+
+.dice.is-away,
+.dice[hidden] {
+  display: none;
+  min-height: 0;
+  margin: 0;
+}
+
+/* 骰仔收起後縮小中央資訊盤，俾四家牌河用多啲中間位置，但唔好蓋住風圈資料 */
+.table-center.dice-settled {
+  padding: 6px 8px;
+  gap: 1px;
+}
+.center.dice-settled .river-pos.north,
+.center.dice-settled .river-pos.south {
+  max-width: 72%;
+}
+.center.dice-settled .river-pos.west,
+.center.dice-settled .river-pos.east {
+  max-width: 28%;
+  max-height: 86%;
 }
 
 .die {
@@ -1628,6 +1801,22 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   visibility: hidden;
 }
 
+/* 兩欄大廳、高度普通（例如 1280×800、iPad 橫向）：收斂標題同按鍵框，等加入房間列都睇到 */
+@media (min-width: 901px) and (max-height: 850px) {
+  .hero-title-logo { max-height: 148px; }
+  .lobby-hero { margin-bottom: 8px; }
+  .lobby-wrap { padding-top: 8px; padding-bottom: 12px; }
+  .ornate-panel { padding: 12px; }
+  #screen-lobby #btn-quick.btn-frame-quick { min-height: 72px; padding: 16px 50px 18px; }
+  #screen-lobby #btn-create.btn-frame-create { min-height: 62px; padding: 12px 64px 14px; }
+}
+
+@media (min-width: 901px) and (max-height: 780px) {
+  .hero-title-logo { max-height: 128px; }
+  #lobby-ai-level .compact-note { display: none; }
+  .lobby-cta-group { gap: 8px; margin-top: 4px; }
+}
+
 /* 電腦／iPad／手機：直向同橫向都唔好遮擋操作區同手牌 */
 @media (max-width: 900px) {
   /* 單欄時先顯示開枱設定同開始掣，避免直向要碌到最底先打得 */
@@ -1703,7 +1892,12 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   .opp.east .player-card { max-width: 100%; }
   .player-card { padding: 4px; }
   .player-card .name { font-size: 11px; }
-  .table-center { width: min(160px, 78%); min-height: 108px; }
+  .table-center { width: min(160px, 78%); }
+  .table-center:not(.dice-settled) { min-height: 108px; }
+  .center.dice-settled .river-pos.north,
+  .center.dice-settled .river-pos.south { max-width: 78%; }
+  .center.dice-settled .river-pos.west,
+  .center.dice-settled .river-pos.east { max-width: 30%; max-height: 88%; }
   .die { width: 26px; height: 26px; }
   .my-hand .tile {
     width: clamp(32px, 8vw, 40px);
@@ -1734,6 +1928,13 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   .panel-head { margin-bottom: 6px; padding-bottom: 4px; }
   label { margin: 4px 0 2px; }
   .btn-large { min-height: 40px; padding: 7px 12px; font-size: 15px; }
+  #screen-lobby #btn-quick.btn-frame-quick { min-height: 58px; padding: 10px 40px 12px; font-size: 14px; }
+  #screen-lobby #btn-create.btn-frame-create { min-height: 52px; padding: 8px 48px 10px; font-size: 14px; }
+  #screen-lobby #btn-join.btn-frame-join { min-height: 40px; min-width: 112px; padding: 4px 16px 6px; }
+  #lobby-ai-level .ai-level-btn,
+  #wait-ai-level .ai-level-btn { min-height: 34px; min-width: 68px; padding: 4px 12px 5px; }
+  #lobby-ai-level .ai-level-btn[data-level="雀神"],
+  #wait-ai-level .ai-level-btn[data-level="雀神"] { min-height: 38px; min-width: 76px; padding: 6px 14px 7px; }
   .lobby-wrap { padding: 6px 12px 8px; }
   .compact-note { display: none; }
   .lobby-cta-group { gap: 6px; margin-top: 2px; }

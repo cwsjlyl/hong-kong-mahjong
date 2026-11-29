@@ -1,6 +1,6 @@
 /**
  * 音效用 Web Audio 現場合成，語音用瀏覽器 Speech Synthesis。
- * 冇任何外部音檔，GitHub Pages 唔會因為檔案失效而冇聲。
+ * 規格係零外部音檔：背景同出牌聲都現場合成，唔會下載任何音檔。
  */
 
 const PHRASE = {
@@ -25,10 +25,19 @@ export const SoundManager = {
   enabled: true,
   ctx: null,
   noise: null,
+  bgNodes: [],
+  bgGain: null,
+  tileHitCount: 0,
 
   setEnabled(on) {
     this.enabled = !!on;
-    if (this.enabled) this.ensure();
+    if (this.enabled) {
+      this.ensure();
+      this.startBackground();
+    } else {
+      this.stopBackground();
+      try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (err) { /* ignore */ }
+    }
   },
 
   ensure() {
@@ -37,6 +46,67 @@ export const SoundManager = {
     if (!this.ctx) this.ctx = new Ctx();
     if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
     return this.ctx;
+  },
+
+  isBackgroundPlaying() {
+    return this.enabled && !!this.bgGain && this.bgNodes.length > 0;
+  },
+
+  stopBackground() {
+    this.bgNodes.forEach((node) => {
+      try { node.stop(); } catch (err) { /* already stopped */ }
+      try { node.disconnect(); } catch (err) { /* ignore */ }
+    });
+    this.bgNodes = [];
+    if (this.bgGain) {
+      try { this.bgGain.disconnect(); } catch (err) { /* ignore */ }
+      this.bgGain = null;
+    }
+  },
+
+  /**
+   * 少許課堂背景：輕柔五聲音階循環，音量很低，唔好掩過報牌聲。
+   * 完全用 Web Audio 合成，零外部音檔。
+   */
+  startBackground() {
+    if (!this.enabled) return;
+    const ctx = this.ensure();
+    if (!ctx) return;
+    this.stopBackground();
+    const master = ctx.createGain();
+    master.gain.value = 0.028;
+    master.connect(ctx.destination);
+    this.bgGain = master;
+    const notes = [196.00, 220.00, 261.63, 293.66, 329.63];
+    const now = ctx.currentTime + 0.05;
+    notes.forEach((freq, index) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = index % 2 ? "sine" : "triangle";
+      osc.frequency.value = freq;
+      const beat = 5.5;
+      const start = now + index * 0.9;
+      gain.gain.setValueAtTime(0.0001, start);
+      const pulses = 64;
+      for (let i = 0; i < pulses; i += 1) {
+        const t = start + i * beat;
+        gain.gain.linearRampToValueAtTime(0.11, t + 1.2);
+        gain.gain.linearRampToValueAtTime(0.015, t + beat - 0.2);
+      }
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(start);
+      this.bgNodes.push(osc);
+    });
+    const pad = ctx.createOscillator();
+    const padGain = ctx.createGain();
+    pad.type = "sine";
+    pad.frequency.value = 110;
+    padGain.gain.value = 0.07;
+    pad.connect(padGain);
+    padGain.connect(master);
+    pad.start(now);
+    this.bgNodes.push(pad);
   },
 
   noiseBuffer(ctx) {
@@ -55,6 +125,7 @@ export const SoundManager = {
     try {
       const ctx = this.ensure();
       if (!ctx) return 1.15;
+      if (!this.isBackgroundPlaying()) this.startBackground();
       const now = ctx.currentTime + 0.02;
       const duration = 1.15;
       const bursts = 30;
@@ -105,7 +176,10 @@ export const SoundManager = {
     try {
       const ctx = this.ensure();
       if (!ctx) return;
-      this.clack(ctx, ctx.currentTime, 520, 0.07, 0.28);
+      if (this.enabled && !this.isBackgroundPlaying()) this.startBackground();
+      this.tileHitCount += 1;
+      // 短促出牌聲，比報牌聲輕，以免蓋過嬌語。
+      this.clack(ctx, ctx.currentTime, 540, 0.06, 0.16);
     } catch (err) {
       /* 瀏覽器未俾音訊都唔好中斷牌局 */
     }

@@ -25,6 +25,7 @@ create table if not exists public.rooms (
   min_fan int not null default 2,
   max_fan int not null default 8,
   include_flowers boolean not null default false,
+  ai_level text not null default '正常',
   dealer_seat int not null default 0,
   round_number int not null default 1,
   round_wind text not null default '東',
@@ -36,7 +37,8 @@ create table if not exists public.rooms (
   constraint rooms_max_ge_min check (max_fan >= min_fan),
   constraint rooms_dealer_chk check (dealer_seat between 0 and 3),
   constraint rooms_wind_chk check (round_wind in ('東', '南', '西', '北')),
-  constraint rooms_status_chk check (status in ('waiting', 'playing', 'settlement'))
+  constraint rooms_status_chk check (status in ('waiting', 'playing', 'settlement')),
+  constraint rooms_ai_level_chk check (ai_level in ('魚腩', '正常', '雀神'))
 );
 
 create table if not exists public.room_players (
@@ -1614,6 +1616,167 @@ begin
 end;
 $$;
 
+-- t125：電腦揀主花色留起、番子追混一色（無得碰先打走），棄牌同食牌取捨對齊本機 js/ai.js。
+-- 未夠起糊仍然不食（ai_self／build_claims 已用 calculate_score）。
+-- 無改表結構，唔好對活躍專案執行呢份遷移，除非李主任之後批准部署。
+
+create or replace function mj_private.has_neighbor(hand text[], p_tile text, dist int)
+returns boolean
+language sql
+immutable
+set search_path = pg_catalog, pg_temp
+as $$
+  select mj_private.tile_is_suit(p_tile) and exists (
+    select 1 from unnest(hand) u
+    where mj_private.tile_is_suit(u)
+      and right(u, 1) = right(p_tile, 1)
+      and left(u, 1)::int = left(p_tile, 1)::int + dist
+  );
+$$;
+
+create or replace function mj_private.main_suit(hand text[], melds jsonb)
+returns text
+language plpgsql
+immutable
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  tile text;
+  meld jsonb;
+  code text;
+  w int := 0; tcnt int := 0; s int := 0;
+  sw int := 0; st int := 0; ss int := 0;
+  meld_w boolean := false; meld_t boolean := false; meld_s boolean := false;
+  meld_n int := 0;
+  cnt int;
+begin
+  if hand is not null then
+    foreach tile in array hand loop
+      if not mj_private.tile_is_suit(tile) then continue; end if;
+      if right(tile, 1) = 'w' then w := w + 1;
+      elsif right(tile, 1) = 't' then tcnt := tcnt + 1;
+      else s := s + 1; end if;
+    end loop;
+    foreach tile in array hand loop
+      if not mj_private.tile_is_suit(tile) then continue; end if;
+      select count(*) into cnt from unnest(hand) u where u = tile;
+      if cnt >= 2 then
+        if right(tile, 1) = 'w' then sw := sw + 2;
+        elsif right(tile, 1) = 't' then st := st + 2;
+        else ss := ss + 2; end if;
+      end if;
+      if mj_private.has_neighbor(hand, tile, 1) or mj_private.has_neighbor(hand, tile, -1) then
+        if right(tile, 1) = 'w' then sw := sw + 1;
+        elsif right(tile, 1) = 't' then st := st + 1;
+        else ss := ss + 1; end if;
+      end if;
+    end loop;
+  end if;
+  if melds is not null then
+    for meld in select value from jsonb_array_elements(melds) loop
+      foreach tile in array mj_private.arr(meld->'tiles') loop
+        if not mj_private.tile_is_suit(tile) then continue; end if;
+        if right(tile, 1) = 'w' then
+          w := w + 1; meld_w := true;
+        elsif right(tile, 1) = 't' then
+          tcnt := tcnt + 1; meld_t := true;
+        else
+          s := s + 1; meld_s := true;
+        end if;
+      end loop;
+    end loop;
+  end if;
+  if meld_w then meld_n := meld_n + 1; end if;
+  if meld_t then meld_n := meld_n + 1; end if;
+  if meld_s then meld_n := meld_n + 1; end if;
+  if meld_n = 1 then
+    if meld_w then return 'w'; end if;
+    if meld_t then return 't'; end if;
+    return 's';
+  end if;
+  if w > tcnt and w > s then return 'w'; end if;
+  if tcnt > w and tcnt > s then return 't'; end if;
+  if s > w and s > tcnt then return 's'; end if;
+  -- 同票：先搭子，再萬、筒、索
+  if w >= tcnt and w >= s then
+    if sw >= st and sw >= ss then return 'w'; end if;
+  end if;
+  if tcnt >= w and tcnt >= s and st >= ss then return 't'; end if;
+  if s >= w and s >= tcnt then return 's'; end if;
+  if w >= tcnt and w >= s then return 'w'; end if;
+  if tcnt >= s then return 't'; end if;
+  return 's';
+end;
+$$;
+
+create or replace function mj_private.visible_count(st mj_private.game_states, p_tile text)
+returns int
+language plpgsql
+stable
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  n int := 0;
+  seat int;
+  meld jsonb;
+begin
+  for seat in 0..3 loop
+    select n + count(*) into n
+    from jsonb_array_elements_text(coalesce(st.rivers->seat, '[]'::jsonb)) u
+    where u = p_tile;
+    for meld in select value from jsonb_array_elements(coalesce(st.melds->seat, '[]'::jsonb)) loop
+      select n + count(*) into n
+      from unnest(mj_private.arr(meld->'tiles')) u
+      where u = p_tile;
+    end loop;
+  end loop;
+  return n;
+end;
+$$;
+
+create or replace function mj_private.honor_should_keep(st mj_private.game_states, p_seat int, p_tile text)
+returns boolean
+language plpgsql
+stable
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  inhand int;
+  hand text[];
+begin
+  if not mj_private.tile_is_honor(p_tile) then return false; end if;
+  hand := mj_private.arr(st.hands -> p_seat);
+  select count(*) into inhand from unnest(hand) u where u = p_tile;
+  if inhand >= 2 then return true; end if;
+  return mj_private.visible_count(st, p_tile) <= 1;
+end;
+$$;
+
+create or replace function mj_private.would_break_run(hand text[], p_tile text)
+returns boolean
+language plpgsql
+immutable
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  cnt int;
+begin
+  if not mj_private.tile_is_suit(p_tile) then return false; end if;
+  select count(*) into cnt from unnest(hand) u where u = p_tile;
+  if cnt <> 2 then return false; end if;
+  return mj_private.has_neighbor(hand, p_tile, -1) and mj_private.has_neighbor(hand, p_tile, 1);
+end;
+$$;
+
+create or replace function mj_private.normalize_ai_level(p_level text)
+returns text
+language sql
+immutable
+set search_path = pg_catalog, pg_temp
+as $$
+  select case when p_level in ('魚腩', '雀神') then p_level else '正常' end;
+$$;
+
 create or replace function mj_private.pick_discard(st mj_private.game_states, p_seat int)
 returns text
 language plpgsql
@@ -1627,38 +1790,220 @@ declare
   best_score int := -100000;
   score int;
   cnt int;
+  main text;
+  adjacent boolean;
+  gap boolean;
+  is_main boolean;
+  left_off int;
+  my_melds jsonb;
   room public.rooms%rowtype;
-  seat_wind text;
-  round_wind text;
-  winds text[] := array['E', 'S', 'W', 'N'];
+  level text := '正常';
+  visit int;
+  vis int;
+  val int;
+  other int;
+  waiting boolean;
 begin
   hand := mj_private.arr(st.hands -> p_seat);
+  my_melds := coalesce(st.melds->p_seat, '[]'::jsonb);
+  main := mj_private.main_suit(hand, my_melds);
   select * into room from public.rooms where id = st.room_id;
-  seat_wind := winds[((p_seat - coalesce(room.dealer_seat, 0) + 4) % 4) + 1];
-  round_wind := case coalesce(room.round_wind, '東')
-    when '東' then 'E' when '南' then 'S' when '西' then 'W' when '北' then 'N' else 'E' end;
+  level := mj_private.normalize_ai_level(room.ai_level);
+  visit := coalesce(jsonb_array_length(coalesce(st.rivers->p_seat, '[]'::jsonb)), 0) + 1;
+
   foreach tile in array hand loop
     if mj_private.is_flower(tile) then continue; end if;
     select count(*) into cnt from unnest(hand) u where u = tile;
-    score := floor(random() * 4)::int;
-    if mj_private.tile_is_honor(tile) then
-      score := score + case
-        when cnt = 1 and tile in (seat_wind, round_wind, 'Z', 'F', 'B') then 35
-        when cnt = 1 then 90
-        when cnt = 2 then -30
-        else -70
-      end;
+    if level = '魚腩' then
+      score := floor(random() * 80)::int;
+      if cnt >= 3 then score := score - 20;
+      elsif cnt = 2 then score := score - 8; end if;
+      if mj_private.has_neighbor(hand, tile, 1) or mj_private.has_neighbor(hand, tile, -1) then
+        score := score - 6;
+      else
+        score := score + 12;
+      end if;
+    elsif level = '雀神' then
+      score := floor(random() * 4)::int;
+      -- 後期有人明顯聽牌就優先打安全牌，避免出銃。
+      waiting := false;
+      for other in 0..3 loop
+        if other = p_seat then continue; end if;
+        if jsonb_array_length(coalesce(st.melds->other, '[]'::jsonb)) >= 3 then
+          waiting := true;
+        end if;
+      end loop;
+      if visit >= 13 and waiting then
+        score := 0;
+        for other in 0..3 loop
+          if other = p_seat then continue; end if;
+          if jsonb_array_length(coalesce(st.melds->other, '[]'::jsonb)) >= 3
+             and mj_private.river_has(st, other, tile) then
+            score := score + 200;
+          end if;
+        end loop;
+        vis := mj_private.visible_count(st, tile);
+        if vis >= 3 then score := score + 150; end if;
+        if mj_private.tile_is_honor(tile) and vis between 1 and 2 then score := score + 80; end if;
+        score := score - mj_private.deal_in_danger(st, p_seat, tile);
+        -- 轉成「愈高愈想打」：安全分愈高 score 愈大
+      else
+        if mj_private.tile_is_honor(tile) then
+          if not mj_private.honor_should_keep(st, p_seat, tile) then
+            score := score + 95;
+          elsif cnt >= 2 then
+            score := score - 100;
+          elsif visit <= 5 then
+            score := score + 88;
+          else
+            score := score + 70;
+          end if;
+        elsif mj_private.tile_is_suit(tile) then
+          adjacent := mj_private.has_neighbor(hand, tile, 1) or mj_private.has_neighbor(hand, tile, -1);
+          is_main := right(tile, 1) = main;
+          val := left(tile, 1)::int;
+          if is_main then
+            if cnt >= 2 or adjacent then score := score - 90; else score := score - 40; end if;
+            if val in (1, 9) and not adjacent and visit <= 6 then score := score + 20; end if;
+          else
+            if val in (1, 9) and not adjacent and visit <= 6 then score := score + 85;
+            else score := score + 70; end if;
+          end if;
+        end if;
+        score := score - mj_private.deal_in_danger(st, p_seat, tile);
+        score := score - mj_private.chi_in_danger(st, p_seat, tile);
+      end if;
     else
-      if cnt = 1 then score := score + 40; else score := score - 20; end if;
+      -- 正常：t125 主花色／混一色／計番
+      score := floor(random() * 4)::int;
+      if mj_private.tile_is_honor(tile) then
+        if mj_private.honor_should_keep(st, p_seat, tile) then
+          score := score + case when cnt >= 2 then -95 else -72 end;
+        else
+          score := score + 88;
+        end if;
+      elsif mj_private.tile_is_suit(tile) then
+        adjacent := mj_private.has_neighbor(hand, tile, 1) or mj_private.has_neighbor(hand, tile, -1);
+        gap := mj_private.has_neighbor(hand, tile, 2) or mj_private.has_neighbor(hand, tile, -2);
+        is_main := right(tile, 1) = main;
+        if is_main then
+          if cnt >= 3 then score := score - 110;
+          elsif cnt = 2 then score := score - 90;
+          else score := score - 45; end if;
+          if adjacent then score := score - 35;
+          elsif gap then score := score - 16; end if;
+          if left(tile, 1) in ('1', '9') and not adjacent then score := score + 8; end if;
+        else
+          if cnt >= 3 then score := score + 8;
+          elsif cnt = 2 then score := score + 12;
+          else score := score + 75; end if;
+          if adjacent then score := score - 18;
+          elsif gap then score := score - 6; end if;
+          if left(tile, 1) in ('1', '9') and not adjacent then score := score + 8; end if;
+        end if;
+        select count(*) into left_off
+        from unnest(hand) u
+        where mj_private.tile_is_suit(u) and right(u, 1) <> main;
+        if not is_main then
+          left_off := greatest(0, left_off - 1);
+          score := score + case when left_off <= 1 then 24 else 10 end;
+        elsif left_off > 0 then
+          score := score - 40;
+        end if;
+      end if;
+      score := score - mj_private.deal_in_danger(st, p_seat, tile);
+      score := score - mj_private.chi_in_danger(st, p_seat, tile);
     end if;
-    score := score - mj_private.deal_in_danger(st, p_seat, tile);
-    score := score - mj_private.chi_in_danger(st, p_seat, tile);
     if score > best_score then
       best_score := score;
       best := tile;
     end if;
   end loop;
   return best;
+end;
+$$;
+
+create or replace function mj_private.ai_decide_claim(st mj_private.game_states, p_seat int, claim jsonb)
+returns jsonb
+language plpgsql
+volatile
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  actions jsonb;
+  tile text;
+  hand text[];
+  main text;
+  combo jsonb;
+  room public.rooms%rowtype;
+  level text := '正常';
+  visit int;
+  waiting boolean := false;
+  other int;
+begin
+  actions := coalesce(claim->'actions', '[]'::jsonb);
+  -- 食糊優先；未夠起糊只有 win-low，唔會當贏。夠番就截糊。
+  if actions @> '["win"]'::jsonb then
+    return jsonb_build_object('action', 'win', 'tiles', '[]'::jsonb);
+  end if;
+  tile := coalesce(st.pending->>'tile', st.last_discard->>'tile');
+  hand := mj_private.arr(st.hands -> p_seat);
+  main := mj_private.main_suit(hand, coalesce(st.melds->p_seat, '[]'::jsonb));
+  select * into room from public.rooms where id = st.room_id;
+  level := mj_private.normalize_ai_level(room.ai_level);
+  visit := coalesce(jsonb_array_length(coalesce(st.rivers->p_seat, '[]'::jsonb)), 0) + 1;
+  for other in 0..3 loop
+    if other <> p_seat and jsonb_array_length(coalesce(st.melds->other, '[]'::jsonb)) >= 3 then
+      waiting := true;
+    end if;
+  end loop;
+
+  if level = '魚腩' then
+    if actions @> '["kong"]'::jsonb and mj_private.tile_is_honor(tile) and random() < 0.4 then
+      return jsonb_build_object('action', 'kong', 'tiles', '[]'::jsonb);
+    end if;
+    if actions @> '["pong"]'::jsonb and random() < 0.22 then
+      return jsonb_build_object('action', 'pong', 'tiles', '[]'::jsonb);
+    end if;
+    if actions @> '["chi"]'::jsonb and random() < 0.12 then
+      combo := claim->'chiCombos'->0;
+      if combo is not null then
+        return jsonb_build_object('action', 'chi', 'tiles', coalesce(combo->'tiles', '[]'::jsonb));
+      end if;
+    end if;
+    return jsonb_build_object('action', 'pass', 'tiles', '[]'::jsonb);
+  end if;
+
+  if level = '雀神' and visit >= 13 and waiting then
+    return jsonb_build_object('action', 'pass', 'tiles', '[]'::jsonb);
+  end if;
+
+  if actions @> '["kong"]'::jsonb and (
+    mj_private.tile_is_honor(tile) or (mj_private.tile_is_suit(tile) and right(tile, 1) = main)
+  ) then
+    return jsonb_build_object('action', 'kong', 'tiles', '[]'::jsonb);
+  end if;
+  if actions @> '["pong"]'::jsonb then
+    if mj_private.tile_is_honor(tile) then
+      return jsonb_build_object('action', 'pong', 'tiles', '[]'::jsonb);
+    end if;
+    if mj_private.tile_is_suit(tile) and right(tile, 1) = main then
+      if mj_private.would_break_run(hand, tile) then
+        if random() < 0.22 then
+          return jsonb_build_object('action', 'pong', 'tiles', '[]'::jsonb);
+        end if;
+      elsif random() < 0.9 then
+        return jsonb_build_object('action', 'pong', 'tiles', '[]'::jsonb);
+      end if;
+    end if;
+  end if;
+  if actions @> '["chi"]'::jsonb and mj_private.tile_is_suit(tile) and right(tile, 1) = main then
+    combo := claim->'chiCombos'->0;
+    if combo is not null and random() < 0.85 then
+      return jsonb_build_object('action', 'chi', 'tiles', coalesce(combo->'tiles', '[]'::jsonb));
+    end if;
+  end if;
+  return jsonb_build_object('action', 'pass', 'tiles', '[]'::jsonb);
 end;
 $$;
 
@@ -1737,6 +2082,7 @@ declare
   seat int;
   is_ai boolean;
   blocker int := null;
+  decision jsonb;
 begin
   st := mj_private.load_state(p_room);
   if st.phase = 'discard' then
@@ -1769,17 +2115,13 @@ begin
       for i in 0..jsonb_array_length(claims) - 1 loop
         if (claims->i->>'seat')::int = blocker then claim := claims->i; end if;
       end loop;
-      if coalesce(claim->'actions', '[]'::jsonb) @> '["win"]'::jsonb then
-        st := mj_private.answer_claim(st, blocker, 'win', '[]'::jsonb);
-      elsif coalesce(claim->'actions', '[]'::jsonb) @> '["kong"]'::jsonb then
-        st := mj_private.answer_claim(st, blocker, 'kong', '[]'::jsonb);
-      elsif coalesce(claim->'actions', '[]'::jsonb) @> '["pong"]'::jsonb and random() < 0.65 then
-        st := mj_private.answer_claim(st, blocker, 'pong', '[]'::jsonb);
-      elsif coalesce(claim->'actions', '[]'::jsonb) @> '["chi"]'::jsonb and random() < 0.5 then
-        st := mj_private.answer_claim(st, blocker, 'chi', claim->'chiCombos'->0->'tiles');
-      else
-        st := mj_private.answer_claim(st, blocker, 'pass', '[]'::jsonb);
-      end if;
+      decision := mj_private.ai_decide_claim(st, blocker, claim);
+      st := mj_private.answer_claim(
+        st,
+        blocker,
+        decision->>'action',
+        coalesce(decision->'tiles', '[]'::jsonb)
+      );
     end if;
   else
     return false;
@@ -1989,7 +2331,7 @@ begin
   if st.room_id is null then
     return jsonb_build_object(
       'roomId', room.id, 'code', room.code, 'status', room.status, 'mySeat', seat,
-      'amHost', room.host_id = uid, 'rules', jsonb_build_object('minFan', room.min_fan, 'maxFan', room.max_fan, 'includeFlowers', room.include_flowers),
+      'amHost', room.host_id = uid, 'rules', jsonb_build_object('minFan', room.min_fan, 'maxFan', room.max_fan, 'includeFlowers', room.include_flowers, 'aiLevel', coalesce(room.ai_level, '正常')),
       'dealerSeat', room.dealer_seat, 'roundWind', room.round_wind, 'roundNumber', room.round_number,
       'scores', scores, 'players', players, 'phase', 'waiting', 'currentTurn', 0,
       'dice', jsonb_build_array(1, 1, 1), 'tilesLeft', 0, 'handCounts', jsonb_build_array(0, 0, 0, 0),
@@ -2064,7 +2406,7 @@ begin
     'status', case when st.phase = 'settlement' then 'settlement' else 'playing' end,
     'mySeat', seat,
     'amHost', room.host_id = uid,
-    'rules', jsonb_build_object('minFan', room.min_fan, 'maxFan', room.max_fan, 'includeFlowers', room.include_flowers),
+    'rules', jsonb_build_object('minFan', room.min_fan, 'maxFan', room.max_fan, 'includeFlowers', room.include_flowers, 'aiLevel', coalesce(room.ai_level, '正常')),
     'dealerSeat', room.dealer_seat,
     'roundWind', room.round_wind,
     'roundNumber', room.round_number,
@@ -2735,6 +3077,7 @@ grant execute on function
   public.leave_room(uuid),
   public.toggle_ready(uuid),
   public.set_seat_ai(uuid, int, boolean),
+  public.set_ai_level(uuid, text),
   public.start_round(uuid),
   public.get_game_view(uuid),
   public.discard_tile(uuid, text, int),
@@ -2753,6 +3096,7 @@ grant execute on function
   mj_private.leave_room(uuid),
   mj_private.toggle_ready(uuid),
   mj_private.set_seat_ai(uuid, int, boolean),
+  mj_private.set_ai_level(uuid, text),
   mj_private.start_round(uuid),
   mj_private.get_game_view(uuid),
   mj_private.discard_tile(uuid, text, int),

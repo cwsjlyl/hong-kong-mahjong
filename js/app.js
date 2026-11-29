@@ -5,7 +5,7 @@ import {
   prepareNextRound, seatWind, tileCode, tileLabel, sortHand, parseCode,
 } from "./mahjong_engine.js";
 import { SoundManager } from "./sound.js";
-import { decideClaim, decideSelfTurn, randomNickname } from "./ai.js";
+import { decideClaim, decideSelfTurn, randomNickname, normalizeLevel, AI_LEVELS } from "./ai.js";
 import * as Net from "./supabase_sync.js";
 import {
   AVATARS,
@@ -30,6 +30,7 @@ const ui = {
   minFan: 2,
   maxFan: 8,
   includeFlowers: false,
+  aiLevel: "正常",
   players: [],
   match: null,
   timer: 0,
@@ -46,6 +47,8 @@ const ui = {
   claimAiSeats: new Set(),
   humanClaimWasShown: false,
   aiDiscardVisibleUntil: 0,
+  diceVisible: false,
+  diceHideTimer: 0,
 };
 
 function show(id) {
@@ -86,6 +89,33 @@ function readRules() {
   ui.minFan = Number($("min-fan").value);
   ui.maxFan = Number($("max-fan").value);
   ui.includeFlowers = $("include-flowers").checked;
+  ui.aiLevel = normalizeLevel(document.querySelector(".ai-level-btn.selected")?.dataset.level || ui.aiLevel || "正常");
+}
+
+function paintAiLevelButtons(scope = document) {
+  scope.querySelectorAll(".ai-level-btn").forEach((btn) => {
+    btn.classList.toggle("selected", btn.dataset.level === ui.aiLevel);
+  });
+}
+
+function bindAiLevelButtons(scope = document) {
+  scope.querySelectorAll(".ai-level-btn").forEach((btn) => {
+    if (btn.dataset.bound === "1") return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", async () => {
+      if (btn.disabled) return;
+      ui.aiLevel = normalizeLevel(btn.dataset.level);
+      paintAiLevelButtons(scope);
+      paintAiLevelButtons(document);
+      if (ui.mode === "online" && ui.isHost && ui.roomId) {
+        const result = await Net.setAiLevel(ui.roomId, ui.aiLevel);
+        if (!result.ok) {
+          // 函數未部署時只改本機顯示，唔阻開房。
+          $("net-banner").textContent = result.message ? "電腦水平已喺呢部機揀好，連線房要等更新先同步。" : "";
+        }
+      }
+    });
+  });
 }
 
 function saveProfile() {
@@ -189,8 +219,40 @@ function tileFace(tile, small, concealed) {
   return node;
 }
 
+const DICE_RESULT_MS = 1600;
+
+function setDiceShown(shown) {
+  ui.diceVisible = shown;
+  const box = $("dice");
+  const center = document.querySelector("#screen-game .center");
+  const plate = document.querySelector(".table-center");
+  if (box) {
+    box.hidden = !shown;
+    box.classList.toggle("is-away", !shown);
+    if (!shown) box.replaceChildren();
+  }
+  if (center) center.classList.toggle("dice-settled", !shown);
+  if (plate) plate.classList.toggle("dice-settled", !shown);
+}
+
+function scheduleDiceHide() {
+  clearTimeout(ui.diceHideTimer);
+  const gen = ui.generation;
+  ui.diceHideTimer = setTimeout(() => {
+    if (gen !== ui.generation) return;
+    setDiceShown(false);
+  }, DICE_RESULT_MS);
+}
+
 function renderDice(values) {
   const box = $("dice");
+  if (!box) return;
+  if (!ui.diceVisible && !ui.dealing) {
+    setDiceShown(false);
+    return;
+  }
+  box.hidden = false;
+  box.classList.remove("is-away");
   box.replaceChildren();
   const pips = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
   values.forEach((value) => {
@@ -444,6 +506,8 @@ function speak(seat, action) {
 }
 
 function animateDice(values, done) {
+  clearTimeout(ui.diceHideTimer);
+  setDiceShown(true);
   ui.dealing = true;
   $("screen-game").classList.add("is-dealing");
   const duration = SoundManager.playDiceRoll() * 1000;
@@ -453,6 +517,8 @@ function animateDice(values, done) {
       renderDice(values);
       ui.dealing = false;
       $("screen-game").classList.remove("is-dealing");
+      // 動畫完短暫顯示結果，之後收起枱中間骰仔，預留牌河位置。定莊／圈風唔受影響。
+      scheduleDiceHide();
       done();
       return;
     }
@@ -903,6 +969,8 @@ function launchLocal(nextRound) {
   ui.roomId = null;
   ui.generation += 1;
   clearTimeout(ui.timer);
+  clearTimeout(ui.diceHideTimer);
+  ui.diceVisible = false;
   clearClaimWindow();
   ui.aiDiscardVisibleUntil = 0;
   ui._demoForceClaim = null;
@@ -938,6 +1006,12 @@ function tableContext(match, seat) {
     roundWind: match.roundWind,
     rivers: match.rivers,
     melds: match.melds,
+    flowers: match.flowers,
+    rules: match.rules,
+    level: ui.aiLevel,
+    isDealer: seat === match.dealerSeat,
+    dealerStreak: match.dealerStreak || 0,
+    visit: ((match.rivers && match.rivers[seat]) || []).length + 1,
   };
 }
 
@@ -1186,8 +1260,18 @@ function showSettlement(settlement) {
 
 function renderWaiting() {
   $("wait-code").textContent = ui.roomCode || "單機";
-  $("wait-rules").textContent = `起糊 ${ui.minFan} 番 · 封頂 ${ui.maxFan} 番 · 花牌${ui.includeFlowers ? "開" : "關"} · 全統`;
+  $("wait-rules").textContent = `起糊 ${ui.minFan} 番 · 封頂 ${ui.maxFan} 番 · 花牌${ui.includeFlowers ? "開" : "關"} · 全統 · 電腦${ui.aiLevel}`;
   $("btn-start").classList.toggle("hidden", !ui.isHost);
+  const levelBox = $("wait-ai-level");
+  if (levelBox) {
+    levelBox.hidden = false;
+    levelBox.classList.toggle("is-locked", !ui.isHost);
+    levelBox.querySelectorAll(".ai-level-btn").forEach((btn) => {
+      btn.disabled = !ui.isHost;
+    });
+    paintAiLevelButtons(levelBox);
+    bindAiLevelButtons(levelBox);
+  }
   const box = $("wait-seats");
   box.replaceChildren();
   ui.players.forEach((player, seat) => {
@@ -1310,7 +1394,8 @@ async function createOnline() {
   applyRoom(result.view, true);
   show("screen-waiting");
   renderWaiting();
-  Net.subscribe(ui.roomId, () => refreshOnline());
+  attachOnlineReconnect();
+  Net.setAiLevel(ui.roomId, ui.aiLevel).catch(() => {});
 }
 
 async function joinOnline() {
@@ -1335,7 +1420,7 @@ async function joinOnline() {
   applyRoom(result.view, false);
   show("screen-waiting");
   renderWaiting();
-  Net.subscribe(ui.roomId, () => refreshOnline());
+  attachOnlineReconnect();
 }
 
 function applyRoom(view, hostHint) {
@@ -1347,6 +1432,7 @@ function applyRoom(view, hostHint) {
   ui.minFan = view.rules.minFan;
   ui.maxFan = view.rules.maxFan;
   ui.includeFlowers = view.rules.includeFlowers;
+  if (view.rules.aiLevel || view.aiLevel) ui.aiLevel = normalizeLevel(view.rules.aiLevel || view.aiLevel);
   ui.players = view.players;
   ui.netView = adaptView(view);
 }
@@ -1384,16 +1470,54 @@ function adaptView(view) {
   };
 }
 
+function attachOnlineReconnect() {
+  Net.unsubscribe().catch(() => {});
+  const roomId = ui.roomId;
+  const retry = () => {
+    if (ui.mode !== "online" || ui.roomId !== roomId) return;
+    Net.subscribe(roomId, () => refreshOnline());
+    refreshOnline();
+  };
+  Net.attachRoomReconnect({
+    retry,
+    onRetrying: ({ remain }) => {
+      if (ui.mode !== "online" || ui.roomId !== roomId) return;
+      const sec = Math.max(1, Math.ceil(remain / 1000));
+      $("net-banner").textContent = `線唔穩，再試緊接通（約 ${sec} 秒）…`;
+      $("net-banner").classList.add("show");
+    },
+    onFormalDisconnect: () => {
+      if (ui.mode !== "online" || ui.roomId !== roomId) return;
+      $("net-banner").textContent = "斷咗線，請檢查網絡。可以撳離開，或等網絡返嚟再試。";
+      $("net-banner").classList.add("show");
+    },
+    onRecovered: () => {
+      if (ui.mode !== "online" || ui.roomId !== roomId) return;
+      $("net-banner").classList.remove("show");
+      $("net-banner").textContent = "";
+    },
+  });
+  Net.subscribe(roomId, () => refreshOnline());
+}
+
 async function refreshOnline() {
   if (ui.mode !== "online" || !ui.roomId || ui.busy) return;
   const roomId = ui.roomId;
   const result = await Net.getGameView(roomId);
   if (ui.mode !== "online" || ui.roomId !== roomId) return;
   if (!result.ok) {
-    $("net-banner").textContent = "斷咗線，再試緊接通…";
-    $("net-banner").classList.add("show");
+    const state = Net.noteRoomLinkFail();
+    if (state && state.formal) {
+      $("net-banner").textContent = "斷咗線，請檢查網絡。可以撳離開，或等網絡返嚟再試。";
+      $("net-banner").classList.add("show");
+    } else if (!state || !state.retrying) {
+      $("net-banner").textContent = "線唔穩，再試緊接通…";
+      $("net-banner").classList.add("show");
+      Net.noteRoomLinkFail();
+    }
     return;
   }
+  Net.noteRoomLinkOk();
   $("net-banner").classList.remove("show");
   const previous = ui.netView ? ui.netView.eventSeq : 0;
   applyRoom(result.view, ui.isHost);
@@ -1543,6 +1667,9 @@ function bind() {
   $("btn-leave").addEventListener("click", async () => {
     ui.generation += 1;
     clearTimeout(ui.timer);
+    clearTimeout(ui.diceHideTimer);
+    ui.diceVisible = false;
+    Net.resetRoomReconnect();
     clearClaimWindow();
     if (ui.mode === "online" && ui.roomId) {
       const roomId = ui.roomId;
@@ -1622,6 +1749,26 @@ async function boot() {
   renderAvatarGrid();
   SoundManager.setEnabled(localStorage.getItem("mj_sound") !== "0");
   $("btn-sound-toggle").textContent = SoundManager.enabled ? "音效開" : "音效關";
+  bindAiLevelButtons();
+  paintAiLevelButtons();
+  window.__mjTest = {
+    sound: () => ({
+      enabled: SoundManager.enabled,
+      background: SoundManager.isBackgroundPlaying(),
+      tileHits: SoundManager.tileHitCount,
+    }),
+    setSound(on) {
+      SoundManager.setEnabled(!!on);
+      $("btn-sound-toggle").textContent = SoundManager.enabled ? "音效開" : "音效關";
+      localStorage.setItem("mj_sound", SoundManager.enabled ? "1" : "0");
+    },
+    reconnect: () => Net.roomReconnectState(),
+    aiLevel: () => ui.aiLevel,
+    setAiLevel(level) {
+      ui.aiLevel = normalizeLevel(level);
+      paintAiLevelButtons();
+    },
+  };
   const stored = Net.loadStoredConfig();
   if (stored.url) $("sb-url").value = stored.url;
   // 金鑰只放入 type=password 欄位，畫面唔會顯示明文
