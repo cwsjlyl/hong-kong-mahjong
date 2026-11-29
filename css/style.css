@@ -2205,3 +2205,92 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
     flex: 0 0 auto;
   }
 }
+
+/* t138：收起枱中起糊／封頂一行，資訊板改薄徽章，河牌永遠疊喺板之上，唔好再遮牌 */
+.table-center #rules-label {
+  display: none !important;
+}
+
+.table-center {
+  width: max-content;
+  max-width: min(168px, 42%);
+  padding: 4px 8px;
+  gap: 1px;
+  border-radius: 12px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.table-center strong {
+  font-size: 15px;
+  letter-spacing: 1px;
+}
+
+.table-center span {
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.table-center .hint {
+  margin-top: 1px;
+  padding: 1px 7px;
+  font-size: 11px;
+}
+
+/* 骰仔收起後再收一收，莊家同牌牆同一行，騰出河牌位置 */
+.table-center.dice-settled {
+  padding: 3px 8px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 0;
+}
+
+.table-center.dice-settled strong,
+.table-center.dice-settled .hint,
+.table-center.dice-settled .dice {
+  flex: 1 0 100%;
+}
+
+.river-pos {
+  z-index: 4;
+}
+
+/* 資訊板細咗，河牌可以再靠近中間多一啲空位 */
+.center.dice-settled .river-pos.north,
+.center.dice-settled .river-pos.south {
+  max-width: 86%;
+}
+.center.dice-settled .river-pos.west,
+.center.dice-settled .river-pos.east {
+  max-width: 36%;
+  max-height: 94%;
+}
+
+@media (max-width: 640px) {
+  .table-center {
+    width: max-content;
+    max-width: min(148px, 46%);
+    padding: 3px 7px;
+  }
+  .table-center:not(.dice-settled) {
+    min-height: 0;
+  }
+  .table-center strong { font-size: 14px; }
+  .center.dice-settled .river-pos.north,
+  .center.dice-settled .river-pos.south { max-width: 88%; }
+  .center.dice-settled .river-pos.west,
+  .center.dice-settled .river-pos.east { max-width: 38%; max-height: 95%; }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .table-center {
+    width: max-content;
+    max-width: min(150px, 40%);
+    padding: 2px 6px;
+    gap: 0;
+  }
+  .table-center strong { font-size: 13px; }
+}
