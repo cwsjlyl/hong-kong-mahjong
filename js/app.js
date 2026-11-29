@@ -3,8 +3,10 @@ import {
   declareSelfWin, declareConcealedKong, declareAddedKong, resolveClaims,
   openClaims, actionableOpenClaims, claimIsActionable, legalSelfActions,
   prepareNextRound, seatWind, tileCode, tileLabel, sortHand, parseCode,
-  isPaoMaZai, normalizeRules,
+  isPaoMaZai, normalizeRules, startingScores, declareDraw, tileInventory,
+  inventoryViolations, handFingerprint,
 } from "./mahjong_engine.js";
+import { describeOnlineViewTransition } from "./online_round.js";
 import { SoundManager } from "./sound.js";
 import { decideClaim as decideClaimHk, decideSelfTurn as decideSelfTurnHk, randomNickname, normalizeLevel, AI_LEVELS } from "./ai.js";
 import { decideClaimPao, decideSelfTurnPao } from "./ai_paomazi.js";
@@ -68,6 +70,11 @@ const ui = {
   aiDiscardVisibleUntil: 0,
   diceVisible: false,
   diceHideTimer: 0,
+  drawBannerVisible: false,
+  drawBannerDone: false,
+  drawBannerTimer: 0,
+  drawBannerMs: 1600,
+  pendingOnlineRefresh: false,
 };
 
 function show(id) {
@@ -334,6 +341,77 @@ function renderDice(values) {
   });
 }
 
+function resetPlayersToStartingScores() {
+  ui.players = (ui.players || []).map((player) => ({ ...player, score: 1000 }));
+}
+
+function renderLatestDiscard(view) {
+  const wrap = $("latest-discard-wrap");
+  const box = $("latest-discard");
+  if (!wrap || !box) return;
+  const hide = !view || !view.lastDiscard || !view.lastDiscard.tile || ui.drawBannerVisible;
+  if (hide) {
+    wrap.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  wrap.hidden = false;
+  box.replaceChildren();
+  const tile = view.lastDiscard.tile;
+  const node = tileFace(typeof tile === "string" ? parseCode(tile, 1) : tile, true, false);
+  node.classList.add("latest-discard-face");
+  box.appendChild(node);
+}
+
+function renderDrawBanner(view) {
+  const banner = $("draw-banner");
+  if (!banner) return;
+  const show = !!ui.drawBannerVisible || (
+    view && view.phase === "settlement" && view.settlement && view.settlement.kind === "draw" && !ui.drawBannerDone
+  );
+  banner.hidden = !show;
+}
+
+function clearDrawBannerTimer() {
+  if (ui.drawBannerTimer) {
+    clearTimeout(ui.drawBannerTimer);
+    ui.drawBannerTimer = 0;
+  }
+}
+
+function resetDrawBannerState() {
+  clearDrawBannerTimer();
+  ui.drawBannerVisible = false;
+  ui.drawBannerDone = false;
+}
+
+function presentSettlement(settlement) {
+  if (!settlement) return;
+  if (settlement.kind === "draw" && !ui.drawBannerDone) {
+    ui.drawBannerVisible = true;
+    const view = currentView();
+    if (view) renderBoard(view);
+    else {
+      renderDrawBanner({ phase: "settlement", settlement });
+    }
+    clearDrawBannerTimer();
+    const delay = Number.isFinite(ui.drawBannerMs) ? Math.max(0, ui.drawBannerMs) : 1600;
+    const gen = ui.generation;
+    const show = () => {
+      if (ui.generation !== gen) return;
+      ui.drawBannerVisible = false;
+      ui.drawBannerDone = true;
+      const live = currentView();
+      if (live) renderBoard(live);
+      showSettlement(settlement);
+    };
+    if (delay === 0) show();
+    else ui.drawBannerTimer = setTimeout(show, delay);
+    return;
+  }
+  showSettlement(settlement);
+}
+
 function renderBoard(view) {
   if (!view) return;
   $("round-label").textContent = `${view.roundWind}風圈`;
@@ -347,6 +425,8 @@ function renderBoard(view) {
     rulesLabel.hidden = true;
   }
   renderDice(view.dice || [1, 1, 1]);
+  renderLatestDiscard(view);
+  renderDrawBanner(view);
 
   for (let seat = 0; seat < 4; seat += 1) {
     const visual = visualOf(seat);
@@ -1046,19 +1126,22 @@ function launchLocal(nextRound) {
   clearTimeout(ui.diceHideTimer);
   ui.diceVisible = false;
   clearClaimWindow();
+  resetDrawBannerState();
   ui.aiDiscardVisibleUntil = 0;
   ui._demoForceClaim = null;
   closeModal("modal-score");
   $("net-banner").classList.remove("show");
   $("net-banner").textContent = "";
   if (!ui.match || !nextRound) {
+    // 開新遊戲／開新房／重新開枱：四人由 1000 分重新計。下一局走 prepareNextRound 累積。
+    resetPlayersToStartingScores();
     ui.match = createTable({
       variant: ui.variant,
       winMode: ui.winMode,
       minFan: ui.minFan,
       maxFan: ui.maxFan,
       includeFlowers: ui.includeFlowers,
-    }, ui.players.map((player) => player.score || 1000));
+    }, startingScores());
   } else {
     prepareNextRound(ui.match);
   }
@@ -1147,7 +1230,7 @@ function pump() {
   const match = ui.match;
   renderBoard(viewFor(match, ui.mySeat));
   if (match.phase === "settlement") {
-    showSettlement(match.settlement);
+    presentSettlement(match.settlement);
     return;
   }
   if (match.phase === "discard") {
@@ -1201,7 +1284,11 @@ function playAiSelf(seat) {
     speak(seat, "kong");
     return;
   }
-  discardById(match, seat, decision.tileId, { defer: true });
+  // 電腦只可以打出手上已有嘅牌，唔可以中途變出一隻。
+  const hand = match.hands[seat] || [];
+  const fromHand = hand.find((tile) => tile.id === decision.tileId) || hand[hand.length - 1];
+  if (!fromHand) return;
+  discardById(match, seat, fromHand.id, { defer: true });
   SoundManager.playTileHit();
   if (!ui.aiDiscardVisibleUntil) ui.aiDiscardVisibleUntil = Date.now() + AI_DISCARD_VISIBLE_MS;
 }
@@ -1618,7 +1705,11 @@ function attachOnlineReconnect() {
 }
 
 async function refreshOnline() {
-  if (ui.mode !== "online" || !ui.roomId || ui.busy) return;
+  if (ui.mode !== "online" || !ui.roomId) return;
+  if (ui.busy) {
+    ui.pendingOnlineRefresh = true;
+    return;
+  }
   const roomId = ui.roomId;
   const result = await Net.getGameView(roomId);
   if (ui.mode !== "online" || ui.roomId !== roomId) return;
@@ -1636,12 +1727,21 @@ async function refreshOnline() {
   }
   Net.noteRoomLinkOk();
   $("net-banner").classList.remove("show");
-  const previous = ui.netView ? ui.netView.eventSeq : 0;
+  const previousView = ui.netView;
+  const previous = previousView ? previousView.eventSeq : 0;
+  const transition = describeOnlineViewTransition(previousView, result.view);
   applyRoom(result.view, ui.isHost);
+  if (transition.closeSettlement || transition.enterNextHand) {
+    closeModal("modal-score");
+    resetDrawBannerState();
+  }
   if (result.view.status === "playing" || result.view.phase === "settlement" || result.view.phase === "discard" || result.view.phase === "claim" || result.view.phase === "rob" || result.view.phase === "dice") {
     show("screen-game");
-    const events = (result.view.recentEvents || []).filter((event) => event.seq > previous);
-    if (events.some((event) => event.type === "dice") && previous === 0) {
+    const rawEvents = result.view.recentEvents || [];
+    const events = transition.eventSeqReset || transition.enterNextHand
+      ? rawEvents
+      : rawEvents.filter((event) => event.seq > previous);
+    if (transition.playDice || (events.some((event) => event.type === "dice") && (previous === 0 || transition.enterNextHand))) {
       renderBoard(ui.netView);
       animateDice(ui.netView.dice, () => renderBoard(ui.netView));
     } else {
@@ -1650,10 +1750,11 @@ async function refreshOnline() {
     events.forEach((event, index) => {
       setTimeout(() => playNetEvent(event), index * 280);
     });
-    if (ui.netView.settlement && ui.netView.phase === "settlement") showSettlement(ui.netView.settlement);
+    if (ui.netView.settlement && ui.netView.phase === "settlement") presentSettlement(ui.netView.settlement);
     if (ui.netView.claim) startClaimWindow(ui.netView);
     else if (ui.netView.phase !== "claim" && ui.netView.phase !== "rob") clearClaimWindow();
   } else {
+    closeModal("modal-score");
     show("screen-waiting");
     renderWaiting();
   }
@@ -1683,12 +1784,21 @@ async function onlineAction(fn) {
       else window.alert(result.message || "呢吓唔得喎，再試過啦。");
       return;
     }
+    const transition = describeOnlineViewTransition(ui.netView, result.view);
     applyRoom(result.view, ui.isHost);
+    if (transition.closeSettlement || transition.enterNextHand) {
+      closeModal("modal-score");
+      resetDrawBannerState();
+    }
     renderBoard(ui.netView);
     (result.events || []).forEach((event) => playNetEvent(event));
-    if (ui.netView.phase === "settlement") showSettlement(ui.netView.settlement);
+    if (ui.netView.phase === "settlement") presentSettlement(ui.netView.settlement);
   } finally {
     ui.busy = false;
+    if (ui.pendingOnlineRefresh) {
+      ui.pendingOnlineRefresh = false;
+      refreshOnline();
+    }
   }
 }
 
@@ -1892,6 +2002,62 @@ async function boot() {
       ui.variant = variant === "paomazi" ? "paomazi" : "hk";
       if (winMode) ui.winMode = winMode === "selfdraw" ? "selfdraw" : "both";
       paintVariantButtons();
+    },
+    view: () => currentView(),
+    scores: () => (currentView() && currentView().scores) || (ui.match && ui.match.scores) || [],
+    playersScores: () => (ui.players || []).map((player) => player.score),
+    launchLocal: (nextRound) => launchLocal(!!nextRound),
+    setDrawBannerMs(ms) { ui.drawBannerMs = Math.max(0, Number(ms) || 0); },
+    forceDraw() {
+      if (ui.mode === "online" || !ui.match) return false;
+      declareDraw(ui.match);
+      const view = viewFor(ui.match, ui.mySeat);
+      renderBoard(view);
+      presentSettlement(ui.match.settlement);
+      return true;
+    },
+    inventory: () => (ui.match ? tileInventory(ui.match) : null),
+    inventoryViolations: () => (ui.match ? inventoryViolations(ui.match) : null),
+    handsFingerprint: () => (ui.match ? ui.match.hands.map((hand) => handFingerprint(hand)) : null),
+    handsCodes: () => (ui.match ? ui.match.hands.map((hand) => hand.map((tile) => tileCode(tile))) : null),
+    describeOnlineTransition: describeOnlineViewTransition,
+    startingScores,
+    setScores(scores) {
+      const next = Array.from(scores || startingScores());
+      if (ui.match) ui.match.scores = next.slice();
+      (ui.players || []).forEach((player, index) => {
+        if (next[index] != null) player.score = next[index];
+      });
+      const view = currentView();
+      if (view) renderBoard(view);
+    },
+    hideDice() { setDiceShown(false); },
+    plantKongPayout() {
+      if (!ui.match) return false;
+      ui.match.scores = [1060, 980, 980, 980];
+      (ui.players || []).forEach((player, index) => {
+        player.score = ui.match.scores[index];
+      });
+      ui.match.log = (ui.match.log || []).concat([{
+        type: "kong_payout",
+        kind: "concealed",
+        seat: 0,
+        deltas: [60, -20, -20, -20],
+        note: "暗槓：三家各畀 20 分",
+      }]);
+      return true;
+    },
+    discardIfMine() {
+      const view = currentView();
+      if (!view || !ui.match || view.currentTurn !== ui.mySeat || !view.selfActions || !view.selfActions.canDiscard) return false;
+      const tile = (view.myHand || []).slice().pop();
+      if (!tile) return false;
+      const result = discardById(ui.match, ui.mySeat, tile.id, { defer: true });
+      if (result.ok) {
+        const next = viewFor(ui.match, ui.mySeat);
+        renderBoard(next);
+      }
+      return !!result.ok;
     },
   };
   const stored = Net.loadStoredConfig();
