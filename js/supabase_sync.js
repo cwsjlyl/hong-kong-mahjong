@@ -5,6 +5,7 @@
  */
 
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
+import { RECONNECT_BUFFER_MS, createReconnectBuffer } from "./reconnect.js";
 
 const URL_KEY = "mj_sb_url";
 const KEY_KEY = "mj_sb_key";
@@ -16,6 +17,8 @@ const BUILTIN_ANON_JWT = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhY
 let client = null;
 let channel = null;
 let pending = null;
+
+let roomReconnect = null;
 
 export function loadStoredConfig() {
   return {
@@ -200,6 +203,10 @@ export function passClaim(roomId, version) {
   return call("pass_claim", { p_room_id: roomId, p_version: version });
 }
 
+export function setAiLevel(roomId, level) {
+  return call("set_ai_level", { p_room_id: roomId, p_level: level });
+}
+
 export function drawTile(roomId, version) {
   return call("draw_tile", { p_room_id: roomId, p_version: version });
 }
@@ -234,4 +241,26 @@ export function subscribe(roomId, onChange) {
     .subscribe((status) => {
       if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") onChange();
     });
+}
+
+export function attachRoomReconnect(hooks) {
+  if (roomReconnect) roomReconnect.reset();
+  roomReconnect = createReconnectBuffer(hooks);
+  return roomReconnect;
+}
+
+export function roomReconnectState() {
+  return roomReconnect ? roomReconnect.state() : { downSince: 0, formal: false, tries: 0, retrying: false };
+}
+
+export function noteRoomLinkOk() {
+  if (roomReconnect) roomReconnect.noteSuccess();
+}
+
+export function noteRoomLinkFail() {
+  return roomReconnect ? roomReconnect.noteFailure() : { formal: true, retrying: false, tries: 0 };
+}
+
+export function resetRoomReconnect() {
+  if (roomReconnect) roomReconnect.reset();
 }

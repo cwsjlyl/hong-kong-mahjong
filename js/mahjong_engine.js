@@ -750,6 +750,7 @@ export function createTable(rules, scores = [1000, 1000, 1000, 1000]) {
     dice: [1, 1, 1],
     log: [],
     eventSeq: 0,
+    dealerStreak: rules.dealerStreak || 0,
   };
 }
 
@@ -1212,6 +1213,7 @@ export function prepareNextRound(state) {
   state.dealerSeat = adv.dealerSeat;
   state.roundWind = adv.roundWind;
   state.roundNumber = adv.roundNumber;
+  state.dealerStreak = adv.renchan ? (state.dealerStreak || 0) + 1 : 0;
   return state;
 }
 

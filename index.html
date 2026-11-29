@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>放左工，開枱啦！</title>
   <link rel="icon" href="assets/tiles/dragon_c.png" type="image/png">
-  <link rel="preload" as="image" href="assets/ui/lobby-manga.png">
+  <link rel="preload" as="image" href="assets/ui/lobby-bright.png">
   <link rel="preload" as="image" href="assets/tiles/dragon_c.png">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&family=Noto+Serif+TC:wght@700;900&display=swap">
@@ -49,7 +49,7 @@
   </header>
 
   <main>
-    <!-- 大廳畫面（背景疊加 assets/ui/lobby-manga.png） -->
+    <!-- 大廳畫面（背景疊加 assets/ui/lobby-bright.png，按鍵用空白框） -->
     <section id="screen-lobby" class="screen active">
       <div class="lobby-decor-lantern left" aria-hidden="true"><span>開</span></div>
       <div class="lobby-decor-lantern right" aria-hidden="true"><span>枱</span></div>
@@ -122,16 +122,26 @@
               <span>啟用春夏秋冬梅蘭菊竹花牌（預設關閉）</span>
             </label>
 
+            <div class="ai-level-field" id="lobby-ai-level">
+              <label>電腦水平</label>
+              <div class="ai-level-row" role="group" aria-label="電腦水平">
+                <button type="button" class="ai-level-btn" data-level="魚腩">魚腩</button>
+                <button type="button" class="ai-level-btn selected" data-level="正常">正常</button>
+                <button type="button" class="ai-level-btn" data-level="雀神">雀神</button>
+              </div>
+              <p class="note compact-note">魚腩較隨興，正常穩陣，雀神快攻止蝕。連線由房主設定，所有電腦同一水平。</p>
+            </div>
+
             <div class="lobby-cta-group">
-              <button class="btn-large btn-gold" id="btn-quick" type="button">🀄 一個人都開枱（對三個電腦）</button>
+              <button class="btn-large btn-gold btn-frame btn-frame-quick" id="btn-quick" type="button">🀄 一個人都開枱（對三個電腦）</button>
 
               <div class="divider"><span>想同班房一齊打？</span></div>
 
-              <button class="btn-large btn-crimson" id="btn-create" type="button">🏮 開間房等朋友</button>
+              <button class="btn-large btn-crimson btn-frame btn-frame-create" id="btn-create" type="button">🏮 開間房等朋友</button>
 
               <div class="join-row">
                 <input id="room-code" type="text" inputmode="numeric" maxlength="6" placeholder="輸入 4–6 位房號">
-                <button class="btn btn-gold" id="btn-join" type="button">加入房間</button>
+                <button class="btn btn-gold btn-frame btn-frame-join" id="btn-join" type="button">加入房間</button>
               </div>
               <p class="note compact-note">想即刻過兩圈就撳上面；想一齊打就開房，等朋友入嚟就得。</p>
             </div>
@@ -149,6 +159,14 @@
             <button class="btn btn-ornate-sm" id="btn-copy-code" type="button">複製房號</button>
           </div>
           <p class="note" id="wait-rules"></p>
+          <div class="ai-level-field" id="wait-ai-level">
+            <label>電腦水平</label>
+            <div class="ai-level-row" role="group" aria-label="電腦水平">
+              <button type="button" class="ai-level-btn" data-level="魚腩">魚腩</button>
+              <button type="button" class="ai-level-btn selected" data-level="正常">正常</button>
+              <button type="button" class="ai-level-btn" data-level="雀神">雀神</button>
+            </div>
+          </div>
           <div class="seat-grid" id="wait-seats"></div>
           <div class="waiting-actions">
             <button class="btn" id="btn-leave" type="button">離開廂房</button>
