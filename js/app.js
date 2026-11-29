@@ -1,8 +1,8 @@
 import {
   viewFor, createTable, beginRound, finishDice, discardById, answerClaim,
   declareSelfWin, declareConcealedKong, declareAddedKong, resolveClaims,
-  openClaims, legalSelfActions, prepareNextRound, seatWind, tileCode, tileLabel,
-  sortHand, parseCode,
+  openClaims, actionableOpenClaims, claimIsActionable, legalSelfActions,
+  prepareNextRound, seatWind, tileCode, tileLabel, sortHand, parseCode,
 } from "./mahjong_engine.js";
 import { SoundManager } from "./sound.js";
 import { decideClaim, decideSelfTurn, randomNickname } from "./ai.js";
@@ -44,6 +44,8 @@ const ui = {
   claimTick: 0,
   claimAiTimers: [],
   claimAiSeats: new Set(),
+  humanClaimWasShown: false,
+  aiDiscardVisibleUntil: 0,
 };
 
 function show(id) {
@@ -368,7 +370,7 @@ function renderActions(view) {
   const panel = $("actions");
   panel.replaceChildren();
   if (ui.dealing || !view) return;
-  if (view.claim) {
+  if (view.claim && claimIsActionable(view.claim)) {
     startClaimWindow(view);
     const claim = view.claim;
     const windowBox = document.createElement("div");
@@ -470,13 +472,29 @@ function later(fn, ms) {
 
 const CLAIM_WAIT_MS = 6000;
 const CLAIM_THINK_MS = 5000;
+const AI_DISCARD_VISIBLE_MS = 2200;
+const AI_ANNOUNCE_MS = 2000;
+const AI_THINK_MS = 680;
+
+function demoParams() {
+  try {
+    return new URLSearchParams(window.location.search);
+  } catch (err) {
+    return new URLSearchParams();
+  }
+}
 
 function isDemoClaim() {
-  try {
-    return new URLSearchParams(window.location.search).has("demoClaim");
-  } catch (err) {
-    return false;
-  }
+  return demoParams().has("demoClaim");
+}
+
+function demoKind() {
+  const sp = demoParams();
+  if (sp.has("demoClaim")) return "claim";
+  if (sp.has("demoLateClaim")) return "lateClaim";
+  const ai = sp.get("demoAi");
+  if (ai) return `ai:${ai}`;
+  return null;
 }
 
 function claimSecondsLeft() {
@@ -504,6 +522,7 @@ function clearClaimWindow() {
   (ui.claimAiTimers || []).forEach((id) => clearTimeout(id));
   ui.claimAiTimers = [];
   ui.claimAiSeats = new Set();
+  ui.humanClaimWasShown = false;
 }
 
 function updateClaimTimerLabel() {
@@ -546,6 +565,7 @@ function startClaimWindow(view) {
   ui.claimKey = key;
   ui.claimDeadline = Date.now() + CLAIM_WAIT_MS;
   ui.claimThinkUsed = false;
+  ui.humanClaimWasShown = !!(view && view.claim && claimIsActionable(view.claim));
   const gen = ui.generation;
   const thisKey = key;
   ui.claimTick = setInterval(() => {
@@ -557,6 +577,36 @@ function startClaimWindow(view) {
     updateClaimTimerLabel();
     if (Date.now() >= ui.claimDeadline) finishClaimWindow("timeout");
   }, 200);
+}
+
+function humanStillDeciding(match) {
+  if (!match || !match.pending) return false;
+  const mine = match.pending.claims.find((claim) => claim.seat === ui.mySeat && !claim.response);
+  return claimIsActionable(mine);
+}
+
+function aiAnnounceDelay(prevSeq) {
+  if (!ui.match) return 0;
+  const events = (ui.match.log || []).filter((event) => (event.seq || 0) > prevSeq);
+  const announced = events.find((event) => (
+    event.type === "pong" || event.type === "chi" || event.type === "kong"
+    || event.type === "concealed_kong" || event.type === "added_kong"
+    || event.type === "win" || event.type === "self_draw"
+  ));
+  if (!announced) return 0;
+  if (announced.type === "win" || announced.type === "self_draw") return 0;
+  if (ui.players[announced.seat] && ui.players[announced.seat].isAi) return AI_ANNOUNCE_MS;
+  return 0;
+}
+
+function continueAfterResolution(prevSeq) {
+  const delay = aiAnnounceDelay(prevSeq);
+  if (delay) {
+    renderBoard(viewFor(ui.match, ui.mySeat));
+    later(() => pump(), delay);
+    return;
+  }
+  pump();
 }
 
 function finishClaimWindow(reason) {
@@ -572,6 +622,7 @@ function finishClaimWindow(reason) {
   ui.claimAiTimers = [];
   ui.claimAiSeats = new Set();
   ui.claimDeadline = 0;
+  ui.humanClaimWasShown = false;
 
   if (ui.mode === "online") {
     const view = currentView();
@@ -588,26 +639,47 @@ function finishClaimWindow(reason) {
     resolveClaims(ui.match);
   }
   playLogSince(prevSeq);
-  pump();
-  if (ui.claimKey === key) clearClaimWindow();
+  ui.aiDiscardVisibleUntil = 0;
+  continueAfterResolution(prevSeq);
 }
 
-function tryResolveClaimWindow() {
+function applyResolvedClaims(prevSeq) {
+  playLogSince(prevSeq);
+  clearClaimWindow();
+  ui.aiDiscardVisibleUntil = 0;
+  continueAfterResolution(prevSeq);
+}
+
+function settleClaimsIfReady() {
   if (ui.mode !== "offline" || !ui.match) return;
   if (ui.match.phase !== "claim" && ui.match.phase !== "rob") {
     clearClaimWindow();
     return;
   }
-  const prevSeq = ui.match.eventSeq || 0;
-  // 唔用 force：有人已經答咗高優先（食糊／碰）就會自動幫唔再影響結果嘅座位過。
-  resolveClaims(ui.match);
-  if (ui.match.phase !== "claim" && ui.match.phase !== "rob") {
-    playLogSince(prevSeq);
-    clearClaimWindow();
-    pump();
-  } else if (openClaims(ui.match).length === 0) {
-    finishClaimWindow("all-answered");
+  // 人類考慮窗必須留到自己作答、撳過、或者 6／10 秒到。唔可以因為 AI 已經決定就提早關。
+  if (humanStillDeciding(ui.match)) return;
+  if (actionableOpenClaims(ui.match).length) return;
+  const apply = () => {
+    if (!ui.match || (ui.match.phase !== "claim" && ui.match.phase !== "rob")) return;
+    const prevSeq = ui.match.eventSeq || 0;
+    if (openClaims(ui.match).length) resolveClaims(ui.match, { forcePass: true });
+    else resolveClaims(ui.match);
+    if (ui.match.phase !== "claim" && ui.match.phase !== "rob") {
+      applyResolvedClaims(prevSeq);
+    }
+  };
+  if (!ui.humanClaimWasShown) {
+    const wait = (ui.aiDiscardVisibleUntil || 0) - Date.now();
+    if (wait > 0) {
+      later(apply, wait);
+      return;
+    }
   }
+  apply();
+}
+
+function tryResolveClaimWindow() {
+  settleClaimsIfReady();
 }
 
 function playLogSince(prevSeq) {
@@ -682,6 +754,127 @@ function setupDemoClaim(state) {
   return result.ok;
 }
 
+function resetDemoBoard(state) {
+  const all = [...state.wall];
+  state.hands.forEach((hand) => all.push(...hand));
+  state.wall = all;
+  state.hands = [[], [], [], []];
+  state.melds = [[], [], [], []];
+  state.rivers = [[], [], [], []];
+  state.flowers = [[], [], [], []];
+  state.pending = null;
+  state.lastDiscard = null;
+  state.settlement = null;
+}
+
+function dealCodes(state, seat, codes) {
+  codes.forEach((code) => {
+    const tile = takeCodeFromState(state, code);
+    if (tile) state.hands[seat].push(tile);
+  });
+}
+
+function fillSeatTo(state, seat, need) {
+  while (state.hands[seat].length < need && state.wall.length) {
+    state.hands[seat].push(state.wall.shift());
+  }
+  sortHand(state.hands[seat]);
+}
+
+function setupDiscardFrom(state, seat, discardTile) {
+  fillSeatTo(state, seat, 13);
+  for (let other = 0; other < 4; other += 1) {
+    if (other === seat) continue;
+    fillSeatTo(state, other, 13);
+  }
+  state.hands[seat].push(discardTile);
+  state.currentTurn = seat;
+  state.drawnTileId = discardTile.id;
+  state.phase = "discard";
+  return discardById(state, seat, discardTile.id, { defer: true }).ok;
+}
+
+function setupDemoLateClaim(state) {
+  // 下家打出中：對家可以食糊，玩家（上家）可以碰。用來證明 AI 先作答都唔會關人類考慮窗。
+  resetDemoBoard(state);
+  dealCodes(state, 0, ["Z", "Z", "1t", "2t", "3t", "4t", "1s", "2s", "3s", "4s", "5s", "9w", "9s"]);
+  dealCodes(state, 2, ["1w", "2w", "3w", "4w", "5w", "6w", "7w", "8w", "9w", "E", "E", "E", "Z"]);
+  const discardTile = takeCodeFromState(state, "Z");
+  if (!discardTile) return false;
+  ui._demoForceClaim = { 2: "win" };
+  return setupDiscardFrom(state, 1, discardTile);
+}
+
+function setupDemoAi(state, kind) {
+  resetDemoBoard(state);
+  ui._demoForceClaim = {};
+  if (kind === "pong") {
+    dealCodes(state, 0, ["1t", "2t", "3t", "4t", "5t", "6t", "7t", "1s", "2s", "3s", "7s", "8s", "9s"]);
+    dealCodes(state, 2, ["Z", "Z", "1w", "2w", "3w", "4w", "5w", "6w", "7w", "8w", "9w", "S", "S"]);
+    const discardTile = takeCodeFromState(state, "Z");
+    if (!discardTile) return false;
+    ui._demoForceClaim = { 2: "pong" };
+    return setupDiscardFrom(state, 3, discardTile);
+  }
+  if (kind === "chi") {
+    dealCodes(state, 0, ["3w", "9s", "9s", "1t", "2t", "3t", "4t", "5t", "6t", "7t", "8t", "1s", "2s"]);
+    dealCodes(state, 1, ["1w", "2w", "4w", "5w", "6w", "7w", "8w", "9w", "E", "E", "S", "W", "N"]);
+    const discardTile = takeCodeFromState(state, "3w");
+    if (!discardTile) return false;
+    ui._demoForceClaim = { 1: "chi" };
+    // 玩家打出，電腦下家可以上。唔加 2 秒出牌等候，但宣布「上」之後會停 2 秒。
+    return setupDiscardFrom(state, 0, discardTile);
+  }
+  if (kind === "kong") {
+    dealCodes(state, 0, ["1t", "2t", "3t", "4t", "5t", "6t", "7t", "1s", "2s", "3s", "7s", "8s", "9s"]);
+    dealCodes(state, 2, ["E", "E", "E", "1w", "2w", "3w", "4w", "5w", "6w", "7w", "8w", "9w", "S"]);
+    const discardTile = takeCodeFromState(state, "E");
+    if (!discardTile) return false;
+    ui._demoForceClaim = { 2: "kong" };
+    return setupDiscardFrom(state, 3, discardTile);
+  }
+  if (kind === "win") {
+    dealCodes(state, 0, ["1t", "2t", "3t", "4t", "5t", "6t", "7t", "1s", "2s", "3s", "7s", "8s", "9s"]);
+    dealCodes(state, 2, ["1w", "2w", "3w", "4w", "5w", "6w", "7w", "8w", "9w", "E", "E", "E", "Z"]);
+    const winTile = takeCodeFromState(state, "Z");
+    if (!winTile) return false;
+    ui._demoForceClaim = { 2: "win" };
+    return setupDiscardFrom(state, 3, winTile);
+  }
+  if (kind === "delay") {
+    dealCodes(state, 0, ["1t", "2t", "3t", "4t", "5t", "6t", "7t", "1w", "2w", "3w", "4w", "5w", "6w"]);
+    dealCodes(state, 1, ["1s", "2s", "3s", "4s", "5s", "6s", "7s", "E", "E", "S", "S", "W", "W"]);
+    dealCodes(state, 2, ["7w", "8w", "9w", "7t", "8t", "9t", "F", "F", "B", "B", "N", "N", "Z"]);
+    const discardTile = takeCodeFromState(state, "9s");
+    if (!discardTile) return false;
+    return setupDiscardFrom(state, 3, discardTile);
+  }
+  if (kind === "self") {
+    dealCodes(state, 1, ["1w", "2w", "3w", "4w", "5w", "6w", "7w", "8w", "9w", "E", "E", "E", "Z"]);
+    const drawn = takeCodeFromState(state, "Z");
+    if (!drawn) return false;
+    for (let seat = 0; seat < 4; seat += 1) {
+      if (seat === 1) continue;
+      fillSeatTo(state, seat, 13);
+    }
+    state.hands[1].push(drawn);
+    sortHand(state.hands[1]);
+    state.currentTurn = 1;
+    state.drawnTileId = drawn.id;
+    state.phase = "discard";
+    return true;
+  }
+  return false;
+}
+
+function applyDemoSetup(state, kind) {
+  ui._demoForceClaim = null;
+  if (kind === "claim") return setupDemoClaim(state);
+  if (kind === "lateClaim") return setupDemoLateClaim(state);
+  if (kind && kind.startsWith("ai:")) return setupDemoAi(state, kind.slice(3));
+  return false;
+}
+
 function hookTitleLogo() {
   const img = $("hero-title-logo");
   const fallback = $("hero-title-fallback");
@@ -711,6 +904,8 @@ function launchLocal(nextRound) {
   ui.generation += 1;
   clearTimeout(ui.timer);
   clearClaimWindow();
+  ui.aiDiscardVisibleUntil = 0;
+  ui._demoForceClaim = null;
   closeModal("modal-score");
   $("net-banner").classList.remove("show");
   $("net-banner").textContent = "";
@@ -730,9 +925,71 @@ function launchLocal(nextRound) {
   animateDice(ui.match.dice, () => {
     if (gen !== ui.generation) return;
     finishDice(ui.match);
-    if (isDemoClaim() && !nextRound) setupDemoClaim(ui.match);
+    const kind = demoKind();
+    if (kind && !nextRound) applyDemoSetup(ui.match, kind);
     pump();
   });
+}
+
+function tableContext(match, seat) {
+  return {
+    seat,
+    seatWind: seatWind(seat, match.dealerSeat),
+    roundWind: match.roundWind,
+    rivers: match.rivers,
+    melds: match.melds,
+  };
+}
+
+function scheduleAiClaims() {
+  if (!ui.match || !ui.match.pending) return;
+  const gen = ui.generation;
+  if (!ui.claimAiSeats) ui.claimAiSeats = new Set();
+  const pending = openClaims(ui.match);
+  pending.forEach((claim, index) => {
+    if (!(ui.players[claim.seat] && ui.players[claim.seat].isAi)) return;
+    if (ui.claimAiSeats.has(claim.seat)) return;
+    ui.claimAiSeats.add(claim.seat);
+    const timerId = setTimeout(() => {
+      if (ui.generation !== gen) return;
+      if (!ui.match || !ui.match.pending) return;
+      const live = ui.match.pending.claims.find((item) => item.seat === claim.seat && !item.response);
+      if (!live) return;
+      const decision = decideClaim({
+        ...tableContext(ui.match, claim.seat),
+        claim: { ...live, tile: ui.match.pending.tile },
+        hand: ui.match.hands[claim.seat],
+        forceAction: ui._demoForceClaim && ui._demoForceClaim[claim.seat],
+      });
+      answerClaim(ui.match, claim.seat, decision, { defer: true });
+      tryResolveClaimWindow();
+    }, 480 + index * 180);
+    ui.claimAiTimers.push(timerId);
+  });
+}
+
+function afterAiMove() {
+  if (ui.mode !== "offline" || !ui.match) return;
+  const match = ui.match;
+  renderBoard(viewFor(match, ui.mySeat));
+  if (match.phase === "settlement") {
+    pump();
+    return;
+  }
+  if (match.phase === "claim" || match.phase === "rob") {
+    if (!ui.aiDiscardVisibleUntil) ui.aiDiscardVisibleUntil = Date.now() + AI_DISCARD_VISIBLE_MS;
+    if (humanStillDeciding(match)) {
+      // 有人類考慮窗：6 秒已經夠睇牌，唔好再加 2 秒。
+      ui.aiDiscardVisibleUntil = 0;
+      pump();
+      return;
+    }
+    scheduleAiClaims();
+    tryResolveClaimWindow();
+    return;
+  }
+  // 電腦剛碰／上／開槓／打出無人食嘅牌：停 2 秒等玩家睇清楚。
+  later(() => pump(), AI_ANNOUNCE_MS);
 }
 
 function pump() {
@@ -745,43 +1002,27 @@ function pump() {
   }
   if (match.phase === "discard") {
     const seat = match.currentTurn;
-    if (ui.players[seat] && ui.players[seat].isAi) later(() => { playAiSelf(seat); pump(); }, 680);
+    if (ui.players[seat] && ui.players[seat].isAi) later(() => { playAiSelf(seat); afterAiMove(); }, AI_THINK_MS);
     return;
   }
   if (match.phase === "claim" || match.phase === "rob") {
+    const fromSeat = match.pending && match.pending.fromSeat;
+    if (fromSeat != null && ui.players[fromSeat] && ui.players[fromSeat].isAi && !ui.aiDiscardVisibleUntil) {
+      ui.aiDiscardVisibleUntil = Date.now() + AI_DISCARD_VISIBLE_MS;
+    }
     const pending = openClaims(match);
     if (!pending.length) {
-      const prevSeq = match.eventSeq || 0;
-      resolveClaims(match);
-      playLogSince(prevSeq);
-      clearClaimWindow();
-      if (match.phase !== "claim" && match.phase !== "rob") pump();
+      settleClaimsIfReady();
       return;
     }
     const view = viewFor(match, ui.mySeat);
-    startClaimWindow(view);
-    const gen = ui.generation;
-    if (!ui.claimAiSeats) ui.claimAiSeats = new Set();
-    pending.forEach((claim, index) => {
-      if (!(ui.players[claim.seat] && ui.players[claim.seat].isAi)) return;
-      if (ui.claimAiSeats.has(claim.seat)) return;
-      ui.claimAiSeats.add(claim.seat);
-      const timerId = setTimeout(() => {
-        if (ui.generation !== gen) return;
-        if (!ui.match || !ui.match.pending) return;
-        const live = ui.match.pending.claims.find((item) => item.seat === claim.seat && !item.response);
-        if (!live) return;
-        const decision = decideClaim({
-          claim: { ...live, tile: ui.match.pending.tile },
-          hand: ui.match.hands[claim.seat],
-          seatWind: seatWind(claim.seat, ui.match.dealerSeat),
-          roundWind: ui.match.roundWind,
-        });
-        answerClaim(ui.match, claim.seat, decision, { defer: true });
-        tryResolveClaimWindow();
-      }, 480 + index * 180);
-      ui.claimAiTimers.push(timerId);
-    });
+    if (humanStillDeciding(match)) {
+      // 有人類考慮窗：6 秒已經夠睇牌，唔好再加 2 秒。
+      ui.aiDiscardVisibleUntil = 0;
+      startClaimWindow(view);
+    }
+    scheduleAiClaims();
+    tryResolveClaimWindow();
     return;
   }
 }
@@ -790,10 +1031,9 @@ function playAiSelf(seat) {
   const match = ui.match;
   const actions = legalSelfActions(match, seat);
   const decision = decideSelfTurn({
+    ...tableContext(match, seat),
     actions,
     hand: match.hands[seat],
-    seatWind: seatWind(seat, match.dealerSeat),
-    roundWind: match.roundWind,
   });
   if (decision.action === "win") {
     declareSelfWin(match, seat);
@@ -811,8 +1051,9 @@ function playAiSelf(seat) {
     speak(seat, "kong");
     return;
   }
-  discardById(match, seat, decision.tileId);
+  discardById(match, seat, decision.tileId, { defer: true });
   SoundManager.playTileHit();
+  if (!ui.aiDiscardVisibleUntil) ui.aiDiscardVisibleUntil = Date.now() + AI_DISCARD_VISIBLE_MS;
 }
 
 function onDiscard(tile) {
@@ -877,14 +1118,18 @@ function onClaim(response) {
   }
   const prevSeq = ui.match.eventSeq || 0;
   answerClaim(ui.match, ui.mySeat, response, { defer: true });
+  if (humanStillDeciding(ui.match) || actionableOpenClaims(ui.match).length) {
+    renderBoard(viewFor(ui.match, ui.mySeat));
+    tryResolveClaimWindow();
+    return;
+  }
   resolveClaims(ui.match);
   if (ui.match.phase !== "claim" && ui.match.phase !== "rob") {
-    playLogSince(prevSeq);
-    clearClaimWindow();
-    pump();
+    applyResolvedClaims(prevSeq);
     return;
   }
   renderBoard(viewFor(ui.match, ui.mySeat));
+  tryResolveClaimWindow();
 }
 
 function showSettlement(settlement) {
@@ -1388,8 +1633,8 @@ async function boot() {
   setInterval(() => {
     if (ui.mode === "online" && ui.roomId) Net.touch(ui.roomId);
   }, 20000);
-  // 開發用：?demoClaim=1 自動開單機局，跳去出牌考慮窗（大廳唔另加掣）。
-  if (isDemoClaim()) setTimeout(() => quickPlay(), 350);
+  // 開發用：?demoClaim=1／?demoLateClaim=1／?demoAi=pong|chi|kong|win|self 自動開單機局（大廳唔另加掣）。
+  if (demoKind()) setTimeout(() => quickPlay(), 350);
 }
 
 boot();
