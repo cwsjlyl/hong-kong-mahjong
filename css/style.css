@@ -1441,6 +1441,30 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 }
 .draw-banner[hidden] { display: none !important; }
 
+/* t151：流局先公開四家閉口手牌。對家牌位翻開時略為縮小以免遮住風位同枱中心。 */
+.backs.is-open {
+  z-index: 6;
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 213, 79, 0.4);
+  box-sizing: border-box;
+}
+.backs.is-open .tile.small {
+  width: 18px;
+  height: 25px;
+}
+.opp.west .backs.is-open,
+.opp.east .backs.is-open {
+  max-width: 118px;
+}
+#screen-game.is-draw-reveal .backs.is-open {
+  box-shadow: 0 0 8px rgba(255, 213, 79, 0.35);
+}
+#screen-game.is-draw-reveal .wind-badge {
+  z-index: 7;
+}
+
 /* ==================== 自家底部木飾操作台與手牌區 ==================== */
 .hand-dock {
   flex: 0 0 auto;
@@ -2382,5 +2406,19 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   }
   .center.dice-settled .river-pos.south {
     max-width: 48%;
+    bottom: 0;
   }
+}
+
+/* t151：窄屏／橫屏流局開牌，避免對家翻開手牌溢出或遮擋東位 */
+@media (max-width: 900px) {
+  .backs.is-open .tile.small { width: 16px; height: 22px; }
+  .opp.west .backs.is-open,
+  .opp.east .backs.is-open { max-width: 104px; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .backs.is-open .tile.small { width: 14px; height: 20px; }
+  .opp.west .backs.is-open,
+  .opp.east .backs.is-open { max-width: 92px; }
+  .opp.north .backs.is-open { max-width: 72%; }
 }

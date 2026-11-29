@@ -159,6 +159,7 @@ async function ensureLatestDiscard(page) {
   push("paomazi start 1000", startScores.every((n) => n === 1000), { startScores });
   await page.evaluate(() => {
     window.__mjTest.plantKongPayout();
+    if (window.__mjTest.setDrawRevealMs) window.__mjTest.setDrawRevealMs(0);
     window.__mjTest.setDrawBannerMs(60000);
   });
   await page.evaluate(() => window.__mjTest.hideDice());
@@ -223,7 +224,10 @@ async function ensureLatestDiscard(page) {
 {
   const { context, page } = await openPage(VIEWPORTS[0]);
   await startGame(page, "hk");
-  await page.evaluate(() => window.__mjTest.setDrawBannerMs(60000));
+  await page.evaluate(() => {
+    if (window.__mjTest.setDrawRevealMs) window.__mjTest.setDrawRevealMs(0);
+    window.__mjTest.setDrawBannerMs(60000);
+  });
   await page.evaluate(() => window.__mjTest.hideDice());
   await page.evaluate(() => window.__mjTest.forceDraw());
   await page.evaluate(() => window.__mjTest.hideDice());

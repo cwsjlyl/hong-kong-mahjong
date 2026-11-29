@@ -38,6 +38,8 @@ function decideClaim(input) {
 
 const BUBBLE = { chi: "上！", pong: "碰！", kong: "槓！", win: "食糊！", self: "自摸！" };
 const WINDS = ["東", "南", "西", "北"];
+/** 流局先公開四家手牌嘅生產等候；測試可用 __mjTest.setDrawRevealMs，唔好改短呢個預設。 */
+const DRAW_REVEAL_MS = 5000;
 
 const ui = {
   generation: 0,
@@ -74,6 +76,10 @@ const ui = {
   drawBannerDone: false,
   drawBannerTimer: 0,
   drawBannerMs: 1600,
+  drawRevealVisible: false,
+  drawRevealDone: false,
+  drawRevealTimer: 0,
+  drawRevealMs: DRAW_REVEAL_MS,
   pendingOnlineRefresh: false,
 };
 
@@ -363,13 +369,28 @@ function renderLatestDiscard(view) {
   box.appendChild(node);
 }
 
+function openHandsFromView(view) {
+  if (!view) return null;
+  if (Array.isArray(view.revealedHands)) return view.revealedHands;
+  if (view.settlement && view.settlement.kind === "draw" && Array.isArray(view.settlement.revealedHands)) {
+    return view.settlement.revealedHands;
+  }
+  return null;
+}
+
 function renderDrawBanner(view) {
   const banner = $("draw-banner");
   if (!banner) return;
   const show = !!ui.drawBannerVisible || (
-    view && view.phase === "settlement" && view.settlement && view.settlement.kind === "draw" && !ui.drawBannerDone
+    view && view.phase === "settlement" && view.settlement && view.settlement.kind === "draw"
+    && ui.drawRevealDone && !ui.drawBannerDone
   );
   banner.hidden = !show;
+}
+
+function setDrawRevealClass(on) {
+  const screen = $("screen-game");
+  if (screen) screen.classList.toggle("is-draw-reveal", !!on);
 }
 
 function clearDrawBannerTimer() {
@@ -379,34 +400,74 @@ function clearDrawBannerTimer() {
   }
 }
 
+function clearDrawRevealTimer() {
+  if (ui.drawRevealTimer) {
+    clearTimeout(ui.drawRevealTimer);
+    ui.drawRevealTimer = 0;
+  }
+}
+
 function resetDrawBannerState() {
   clearDrawBannerTimer();
+  clearDrawRevealTimer();
   ui.drawBannerVisible = false;
   ui.drawBannerDone = false;
+  ui.drawRevealVisible = false;
+  ui.drawRevealDone = false;
+  setDrawRevealClass(false);
+}
+
+function refreshDrawBoard() {
+  const view = currentView();
+  if (view) renderBoard(view);
+  else renderDrawBanner({ phase: "settlement", settlement: { kind: "draw" } });
+}
+
+function startDrawBanner(settlement) {
+  ui.drawRevealVisible = false;
+  ui.drawRevealDone = true;
+  setDrawRevealClass(false);
+  ui.drawBannerVisible = true;
+  refreshDrawBoard();
+  clearDrawBannerTimer();
+  const delay = Number.isFinite(ui.drawBannerMs) ? Math.max(0, ui.drawBannerMs) : 1600;
+  const gen = ui.generation;
+  const show = () => {
+    if (ui.generation !== gen) return;
+    ui.drawBannerVisible = false;
+    ui.drawBannerDone = true;
+    refreshDrawBoard();
+    showSettlement(settlement);
+  };
+  if (delay === 0) show();
+  else ui.drawBannerTimer = setTimeout(show, delay);
+}
+
+function startDrawReveal(settlement) {
+  ui.drawRevealVisible = true;
+  ui.drawRevealDone = false;
+  ui.drawBannerVisible = false;
+  setDrawRevealClass(true);
+  refreshDrawBoard();
+  clearDrawRevealTimer();
+  const delay = Number.isFinite(ui.drawRevealMs) ? Math.max(0, ui.drawRevealMs) : DRAW_REVEAL_MS;
+  const gen = ui.generation;
+  const after = () => {
+    if (ui.generation !== gen) return;
+    startDrawBanner(settlement);
+  };
+  if (delay === 0) after();
+  else ui.drawRevealTimer = setTimeout(after, delay);
 }
 
 function presentSettlement(settlement) {
   if (!settlement) return;
   if (settlement.kind === "draw" && !ui.drawBannerDone) {
-    ui.drawBannerVisible = true;
-    const view = currentView();
-    if (view) renderBoard(view);
-    else {
-      renderDrawBanner({ phase: "settlement", settlement });
+    if (!ui.drawRevealDone) {
+      startDrawReveal(settlement);
+      return;
     }
-    clearDrawBannerTimer();
-    const delay = Number.isFinite(ui.drawBannerMs) ? Math.max(0, ui.drawBannerMs) : 1600;
-    const gen = ui.generation;
-    const show = () => {
-      if (ui.generation !== gen) return;
-      ui.drawBannerVisible = false;
-      ui.drawBannerDone = true;
-      const live = currentView();
-      if (live) renderBoard(live);
-      showSettlement(settlement);
-    };
-    if (delay === 0) show();
-    else ui.drawBannerTimer = setTimeout(show, delay);
+    startDrawBanner(settlement);
     return;
   }
   showSettlement(settlement);
@@ -444,10 +505,12 @@ function renderBoard(view) {
       group.className = "meld";
       if (meld.concealed) {
         const count = meld.tiles.length || 4;
+        const openAll = !!(view.revealedHands || (view.settlement && view.settlement.kind === "draw"));
         for (let i = 0; i < count; i += 1) {
-          // 自家暗槓中間兩隻翻開方便辨識，對家全蓋牌背
+          // 自家暗槓中間兩隻翻開方便辨識，對家全蓋牌背；流局開牌時四家暗槓都翻開。
           const revealSelf = visual === 0 && meld.tiles[i] && (i === 1 || i === 2);
-          group.appendChild(revealSelf ? tileFace(meld.tiles[i], true, false) : tileFace(null, true, true));
+          const revealDraw = openAll && meld.tiles[i];
+          group.appendChild((revealSelf || revealDraw) ? tileFace(meld.tiles[i], true, false) : tileFace(null, true, true));
         }
       } else {
         meld.tiles.forEach((tile) => group.appendChild(tileFace(tile, true, false)));
@@ -472,8 +535,18 @@ function renderBoard(view) {
     if (visual !== 0) {
       const backs = $(`hand-p${visual}`);
       backs.replaceChildren();
-      const count = view.handCounts[seat] || 0;
-      for (let i = 0; i < count; i += 1) backs.appendChild(tileFace(null, true, true));
+      const revealed = openHandsFromView(view);
+      const open = revealed && Array.isArray(revealed[seat]) ? revealed[seat] : null;
+      if (open && open.length) {
+        backs.classList.add("is-open");
+        const tiles = open.map((tile) => ({ ...tile }));
+        sortHand(tiles);
+        tiles.forEach((tile) => backs.appendChild(tileFace(tile, true, false)));
+      } else {
+        backs.classList.remove("is-open");
+        const count = view.handCounts[seat] || 0;
+        for (let i = 0; i < count; i += 1) backs.appendChild(tileFace(null, true, true));
+      }
     }
   }
   const hand = view.myHand.map((tile) => ({ ...tile }));
@@ -489,7 +562,8 @@ function renderBoard(view) {
   if (drawn) drawnBox.appendChild(handTile(drawn, canDiscard));
   renderActions(view);
   const hint = $("hint");
-  if (view.phase === "settlement") hint.textContent = view.settlement && view.settlement.kind === "draw" ? "呢局冇人食糊，流局啦" : "計緊分啦";
+  if (ui.drawRevealVisible && view.settlement && view.settlement.kind === "draw") hint.textContent = "流局開牌，睇吓各家手牌";
+  else if (view.phase === "settlement") hint.textContent = view.settlement && view.settlement.kind === "draw" ? "呢局冇人食糊，流局啦" : "計緊分啦";
   else if (view.claim) {
     const secs = claimSecondsLeft();
     if (view.claim.actions.includes("win-low") && !view.claim.actions.includes("win")) {
@@ -1653,9 +1727,22 @@ function adaptView(view) {
     }
   }
   const revive = (codes = []) => codes.map((code, index) => parseCode(code, index + 1));
+  const reviveHand = (tiles = []) => (tiles || []).map((tile, index) => (
+    tile && typeof tile === "object" ? { ...tile } : parseCode(tile, index + 1)
+  ));
+  const revealedSource = view.revealedHands
+    || (view.settlement && view.settlement.kind === "draw" ? view.settlement.revealedHands : null);
+  const revealedHands = Array.isArray(revealedSource)
+    ? revealedSource.map((hand) => {
+      const tiles = reviveHand(hand);
+      sortHand(tiles);
+      return tiles;
+    })
+    : null;
   return {
     ...view,
     myHand: hand,
+    revealedHands,
     drawnTileId,
     melds: (view.melds || [[], [], [], []]).map((list) => list.map((meld) => ({
       ...meld,
@@ -2008,6 +2095,17 @@ async function boot() {
     playersScores: () => (ui.players || []).map((player) => player.score),
     launchLocal: (nextRound) => launchLocal(!!nextRound),
     setDrawBannerMs(ms) { ui.drawBannerMs = Math.max(0, Number(ms) || 0); },
+    setDrawRevealMs(ms) { ui.drawRevealMs = Math.max(0, Number(ms) || 0); },
+    drawTiming: () => ({
+      revealMs: ui.drawRevealMs,
+      bannerMs: ui.drawBannerMs,
+      defaultRevealMs: DRAW_REVEAL_MS,
+      defaultBannerMs: 1600,
+      revealVisible: !!ui.drawRevealVisible,
+      revealDone: !!ui.drawRevealDone,
+      bannerVisible: !!ui.drawBannerVisible,
+      bannerDone: !!ui.drawBannerDone,
+    }),
     forceDraw() {
       if (ui.mode === "online" || !ui.match) return false;
       declareDraw(ui.match);
