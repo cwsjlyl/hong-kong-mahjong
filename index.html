@@ -93,34 +93,55 @@
           <div class="panel ornate-panel">
             <div class="panel-head">
               <h2>開枱設定</h2>
-              <span class="rule-pill">全統計分</span>
+              <span class="rule-pill" id="rule-pill">全統計分</span>
             </div>
 
-            <div class="rules">
-              <div>
-                <label for="min-fan">起糊番數</label>
-                <select id="min-fan">
-                  <option value="0">0番（雞糊）</option>
-                  <option value="1">1番</option>
-                  <option value="2" selected>2番（預設）</option>
-                  <option value="3">3番</option>
-                </select>
-              </div>
-              <div>
-                <label for="max-fan">封頂番數</label>
-                <select id="max-fan">
-                  <option value="5">5番</option>
-                  <option value="8" selected>8番（預設）</option>
-                  <option value="10">10番</option>
-                  <option value="13">13番（爆棚）</option>
-                </select>
+            <div class="ai-level-field" id="lobby-variant">
+              <label>玩法</label>
+              <div class="ai-level-row variant-row" role="group" aria-label="玩法">
+                <button type="button" class="variant-btn selected" data-variant="hk">香港麻雀</button>
+                <button type="button" class="variant-btn" data-variant="paomazi">大陸麻雀（跑馬仔）</button>
               </div>
             </div>
 
-            <label class="check">
-              <input id="include-flowers" type="checkbox">
-              <span>啟用春夏秋冬梅蘭菊竹花牌（預設關閉）</span>
-            </label>
+            <div id="hk-rules">
+              <div class="rules">
+                <div>
+                  <label for="min-fan">起糊番數</label>
+                  <select id="min-fan">
+                    <option value="0">0番（雞糊）</option>
+                    <option value="1">1番</option>
+                    <option value="2" selected>2番（預設）</option>
+                    <option value="3">3番</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="max-fan">封頂番數</label>
+                  <select id="max-fan">
+                    <option value="5">5番</option>
+                    <option value="8" selected>8番（預設）</option>
+                    <option value="10">10番</option>
+                    <option value="13">13番（爆棚）</option>
+                  </select>
+                </div>
+              </div>
+
+              <label class="check">
+                <input id="include-flowers" type="checkbox">
+                <span>啟用春夏秋冬梅蘭菊竹花牌（預設關閉）</span>
+              </label>
+            </div>
+
+            <div id="paomazi-rules" hidden>
+              <div class="ai-level-field" id="lobby-win-mode">
+                <label>食糊方式</label>
+                <div class="ai-level-row" role="group" aria-label="食糊方式">
+                  <button type="button" class="win-mode-btn selected" data-win-mode="both">點炮／自摸皆可</button>
+                  <button type="button" class="win-mode-btn" data-win-mode="selfdraw">只能自摸</button>
+                </div>
+              </div>
+              <p class="note compact-note">136 隻牌，無花牌，唔可以上牌，推倒胡就食得。食糊後喺牌牆尾翻 1 隻獎馬。底分 10 分。</p>
+            </div>
 
             <div class="ai-level-field" id="lobby-ai-level">
               <label>電腦水平</label>
@@ -321,7 +342,8 @@
       </div>
       <div class="box score-tiles-box" id="score-hand"></div>
       <div class="box" id="score-fans"></div>
-      <div class="fan-row fan-total-row"><span>總計番數</span><strong id="score-total"></strong></div>
+      <div class="box hidden" id="score-horse"></div>
+      <div class="fan-row fan-total-row"><span id="score-total-label">總計番數</span><strong id="score-total"></strong></div>
       <div class="box" id="score-pays"></div>
       <button class="btn-large btn-gold" id="btn-next" type="button">繼續下一局</button>
     </div>

@@ -146,6 +146,9 @@ async function call(name, args) {
 }
 
 export function createRoom(input) {
+  if (input.variant === "paomazi") {
+    return createPaoMaZaiRoom(input);
+  }
   return call("create_room", {
     p_min_fan: input.minFan,
     p_max_fan: input.maxFan,
@@ -153,6 +156,22 @@ export function createRoom(input) {
     p_name: input.name,
     p_avatar: input.avatar,
   });
+}
+
+/** 連線跑馬仔。函數未部署時回傳失敗，由大廳改為本機開房。唔會改現有 create_room 參數。 */
+export async function createPaoMaZaiRoom(input) {
+  const result = await call("create_room_paomazi", {
+    p_win_mode: input.winMode === "selfdraw" ? "selfdraw" : "both",
+    p_name: input.name,
+    p_avatar: input.avatar,
+  });
+  if (result.ok) return result;
+  return {
+    ok: false,
+    message: result.message
+      ? `連線跑馬仔尚未開通（${result.message}）。可先用本機開枱。`
+      : "連線跑馬仔要等資料庫更新（見 sql/paomazi-draft.sql）。可先用本機開枱。",
+  };
 }
 
 export function joinRoom(input) {
