@@ -921,7 +921,7 @@ export function openClaims(state) {
   return state.pending.claims.filter((claim) => claim.response == null);
 }
 
-export function answerClaim(state, seat, response) {
+export function answerClaim(state, seat, response, opts = {}) {
   const claim = state.pending && state.pending.claims.find((item) => item.seat === seat);
   if (!claim || claim.response) return { ok: false, reason: "冇呢個回應" };
   const action = response.action;
@@ -934,7 +934,8 @@ export function answerClaim(state, seat, response) {
     if (!ok) return { ok: false, reason: "上牌組合唔啱" };
   }
   claim.response = response;
-  resolveClaims(state);
+  // defer：等晒 6 秒考慮窗（或所有人都答咗）先一齊結算，避免下家提早摸牌。
+  if (!opts.defer) resolveClaims(state);
   return { ok: true };
 }
 
@@ -950,8 +951,15 @@ function actionRank(action) {
  * 未回應但已經唔會改變結果嘅座位會自動過（例如前面已經有人食糊）。
  * 未夠番會停低等玩家自己撳「過」，等畫面顯示到「未夠番」。
  */
-export function resolveClaims(state) {
+export function resolveClaims(state, opts = {}) {
   if (!state.pending || state.phase === "settlement") return state;
+  if (opts.forcePass) {
+    for (const claim of state.pending.claims) {
+      if (!claim.response) claim.response = { action: "pass" };
+    }
+    finalizeClaims(state);
+    return state;
+  }
   let best = 0;
   for (const claim of state.pending.claims) {
     if (claim.response) {

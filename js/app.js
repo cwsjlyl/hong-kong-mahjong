@@ -7,6 +7,14 @@ import {
 import { SoundManager } from "./sound.js";
 import { decideClaim, decideSelfTurn, randomNickname } from "./ai.js";
 import * as Net from "./supabase_sync.js";
+import {
+  AVATARS,
+  BUBBLE_ASSETS,
+  TILE_BACK_SRC,
+  getTileSrcByCode,
+  isValidAvatarSrc,
+  preloadAllAssets,
+} from "./assets.js";
 
 const $ = (id) => document.getElementById(id);
 const BUBBLE = { chi: "上！", pong: "碰！", kong: "槓！", win: "食糊！", self: "自摸！" };
@@ -26,30 +34,17 @@ const ui = {
   match: null,
   timer: 0,
   netView: null,
-  profile: { name: "", avatar: "" },
+  profile: { name: "", avatar: AVATARS[0].uri },
   dealing: false,
   busy: false,
+  // 出牌後共享考慮窗：6 秒，再想一想可加 5 秒一次。
+  claimKey: null,
+  claimDeadline: 0,
+  claimThinkUsed: false,
+  claimTick: 0,
+  claimAiTimers: [],
+  claimAiSeats: new Set(),
 };
-
-function face(bg, extra) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="${bg}"/>${extra}<circle cx="50" cy="62" r="26" fill="#ffe0c2"/><circle cx="41" cy="60" r="3" fill="#2b2118"/><circle cx="59" cy="60" r="3" fill="#2b2118"/><path d="M43 72 Q50 80 57 72" stroke="#d4534e" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
-const AVATARS = [
-  face("#ef9a4a", `<path d="M28 40 L18 18 L42 34Z" fill="#ef9a4a"/><path d="M72 40 L82 18 L58 34Z" fill="#ef9a4a"/>`),
-  face("#f6d36b", `<circle cx="50" cy="34" r="22" fill="#e0ac2b"/>`),
-  face("#ff8a65", `<path d="M22 48 Q30 20 40 40" fill="#ff8a65"/><path d="M78 48 Q70 20 60 40" fill="#ff8a65"/>`),
-  face("#eceff1", `<circle cx="34" cy="38" r="10" fill="#333"/><circle cx="66" cy="38" r="10" fill="#333"/>`),
-  face("#81c784", `<path d="M50 16 L62 36 H38Z" fill="#2e7d32"/>`),
-  face("#f48fb1", `<path d="M30 46 Q50 18 70 46" fill="#ad1457"/>`),
-  face("#90caf9", `<rect x="28" y="24" width="44" height="10" rx="3" fill="#1565c0"/>`),
-  face("#ffccbc", `<ellipse cx="50" cy="30" rx="18" ry="12" fill="#ffab91"/>`),
-  face("#ffe082", `<path d="M32 42 L26 24 L44 36Z" fill="#f9a825"/><path d="M68 42 L74 24 L56 36Z" fill="#f9a825"/>`),
-  face("#b0bec5", `<circle cx="32" cy="36" r="10" fill="#78909c"/><circle cx="68" cy="36" r="10" fill="#78909c"/>`),
-  face("#a5d6a7", `<path d="M50 20 l6 12 h12 l-10 8 4 12-12-8-12 8 4-12-10-8h12z" fill="#2e7d32"/>`),
-  face("#ffab91", `<ellipse cx="50" cy="28" rx="16" ry="10" fill="#ef6c00"/>`),
-].map((uri, index) => ({ id: `a${index}`, uri }));
 
 function show(id) {
   document.querySelectorAll(".screen").forEach((node) => node.classList.remove("active"));
@@ -59,15 +54,30 @@ function openModal(id) { $(id).classList.add("active"); }
 function closeModal(id) { $(id).classList.remove("active"); }
 
 function setAvatar(node, avatar) {
+  if (!node) return;
   node.replaceChildren();
-  if (typeof avatar === "string" && avatar.startsWith("data:image")) {
+  if (isValidAvatarSrc(avatar)) {
     const img = document.createElement("img");
-    img.alt = "";
+    img.alt = "頭像";
+    img.decoding = "async";
     img.src = avatar;
     node.appendChild(img);
   } else {
-    node.textContent = avatar || "🀄";
+    const fallback = document.createElement("img");
+    fallback.alt = "";
+    fallback.decoding = "async";
+    fallback.src = getTileSrcByCode("Z");
+    node.appendChild(fallback);
   }
+}
+
+function normalizeStoredAvatar(cachedAvatar) {
+  if (!cachedAvatar) return AVATARS[0].uri;
+  // 將舊版預設 SVG data:image/svg+xml 自動升級為新版日式漫畫頭像，同時保留玩家上傳嘅壓縮相片
+  if (cachedAvatar.startsWith("data:image/svg+xml")) {
+    return AVATARS[0].uri;
+  }
+  return isValidAvatarSrc(cachedAvatar) ? cachedAvatar : AVATARS[0].uri;
 }
 
 function readRules() {
@@ -80,6 +90,9 @@ function saveProfile() {
   const name = $("player-name").value.trim().slice(0, 12) || randomNickname();
   $("player-name").value = name;
   ui.profile.name = name;
+  if (!isValidAvatarSrc(ui.profile.avatar)) {
+    ui.profile.avatar = AVATARS[0].uri;
+  }
   localStorage.setItem("mj_player_name", name);
   localStorage.setItem("mj_player_avatar", ui.profile.avatar);
   $("preview-name").textContent = name;
@@ -89,12 +102,14 @@ function saveProfile() {
 function renderAvatarGrid() {
   const grid = $("avatar-grid");
   grid.replaceChildren();
-  AVATARS.forEach((avatar) => {
+  AVATARS.forEach((avatar, idx) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `avatar-option${ui.profile.avatar === avatar.uri ? " selected" : ""}`;
+    button.title = idx === 0 ? "李主任" : `漫畫角色 ${idx + 1}`;
     const img = document.createElement("img");
-    img.alt = "頭像";
+    img.alt = idx === 0 ? "李主任" : `漫畫角色 ${idx + 1}`;
+    img.decoding = "async";
     img.src = avatar.uri;
     button.appendChild(img);
     button.addEventListener("click", () => {
@@ -109,13 +124,18 @@ function renderAvatarGrid() {
 function emptySeat(seat) {
   return { seat, name: "等待真人", avatar: "", isAi: false, isEmpty: true, ready: false, score: 1000, connected: true };
 }
+
 function meSeat(seat, ready) {
   return { seat, name: ui.profile.name, avatar: ui.profile.avatar, isAi: false, isEmpty: false, ready, score: 1000, connected: true };
 }
-function aiSeat(seat, used) {
+
+function aiSeat(seat, used, usedAvatars = []) {
   const name = randomNickname(Math.random, used);
   used.push(name);
-  const avatar = AVATARS[Math.floor(Math.random() * AVATARS.length)].uri;
+  const pool = AVATARS.filter((a) => !usedAvatars.includes(a.uri));
+  const pickList = pool.length > 0 ? pool : AVATARS;
+  const avatar = pickList[Math.floor(Math.random() * pickList.length)].uri;
+  usedAvatars.push(avatar);
   return {
     seat,
     name,
@@ -138,30 +158,32 @@ function currentView() {
   return viewFor(ui.match, ui.mySeat);
 }
 
+/**
+ * 使用 assets/tiles/*.png 渲染真實麻雀牌面或牌背（絕不使用純文字代替牌面）
+ */
 function tileFace(tile, small, concealed) {
   const node = document.createElement("div");
   node.className = `tile${small ? " small" : ""}`;
+  const img = document.createElement("img");
+  img.className = "tile-img";
+  img.decoding = "async";
+  img.draggable = false;
+
   if (concealed || !tile) {
     node.classList.add("back");
+    img.src = TILE_BACK_SRC;
+    img.alt = "牌背";
+    node.appendChild(img);
     return node;
   }
-  const code = tileCode(tile);
-  if (tile.suit === "w" || tile.suit === "t" || tile.suit === "s") {
-    node.classList.add(`suit-${tile.suit}`);
-    const num = document.createElement("span");
-    num.className = "tile-num";
-    num.textContent = String(tile.value);
-    const suit = document.createElement("span");
-    suit.className = "tile-suit";
-    suit.textContent = tile.suit === "w" ? "萬" : tile.suit === "t" ? "筒" : "索";
-    node.append(num, suit);
-  } else {
-    node.textContent = tileLabel(tile);
-    if (code === "Z") node.classList.add("suit-z");
-    else if (code === "F") node.classList.add("suit-f");
-    else if (code === "B") node.classList.add("suit-b");
-    else node.classList.add("suit-wind");
-  }
+
+  const code = typeof tile === "string" ? tile : tileCode(tile);
+  const label = typeof tile === "string" ? code : tileLabel(tile);
+  img.src = getTileSrcByCode(code);
+  img.alt = label;
+  node.title = label;
+  node.dataset.code = code;
+  node.appendChild(img);
   return node;
 }
 
@@ -193,6 +215,7 @@ function renderBoard(view) {
   $("tiles-label").textContent = `牌牆 ${view.tilesLeft} 隻`;
   $("rules-label").textContent = `起糊${view.rules.minFan}番 · 封頂${view.rules.maxFan}番`;
   renderDice(view.dice || [1, 1, 1]);
+
   for (let seat = 0; seat < 4; seat += 1) {
     const visual = visualOf(seat);
     const player = ui.players[seat] || emptySeat(seat);
@@ -201,6 +224,7 @@ function renderBoard(view) {
     $(`name-p${visual}`).textContent = player.name || "座位";
     $(`score-p${visual}`).textContent = `${view.scores[seat]} 分`;
     setAvatar($(`avatar-p${visual}`), player.avatar);
+
     const meldBox = $(`melds-p${visual}`);
     meldBox.replaceChildren();
     (view.melds[seat] || []).forEach((meld) => {
@@ -208,7 +232,11 @@ function renderBoard(view) {
       group.className = "meld";
       if (meld.concealed) {
         const count = meld.tiles.length || 4;
-        for (let i = 0; i < count; i += 1) group.appendChild(tileFace(null, true, true));
+        for (let i = 0; i < count; i += 1) {
+          // 自家暗槓中間兩隻翻開方便辨識，對家全蓋牌背
+          const revealSelf = visual === 0 && meld.tiles[i] && (i === 1 || i === 2);
+          group.appendChild(revealSelf ? tileFace(meld.tiles[i], true, false) : tileFace(null, true, true));
+        }
       } else {
         meld.tiles.forEach((tile) => group.appendChild(tileFace(tile, true, false)));
       }
@@ -217,9 +245,18 @@ function renderBoard(view) {
     (view.flowers[seat] || []).forEach((flower) => {
       meldBox.appendChild(tileFace(flower, true, false));
     });
+
     const river = $(`river-p${visual}`);
     river.replaceChildren();
-    (view.rivers[seat] || []).forEach((tile) => river.appendChild(tileFace(tile, true, false)));
+    const riverTiles = view.rivers[seat] || [];
+    riverTiles.forEach((tile, idx) => {
+      const node = tileFace(tile, true, false);
+      if (view.lastDiscard && view.lastDiscard.seat === seat && idx === riverTiles.length - 1) {
+        node.classList.add("last-discard");
+      }
+
+      river.appendChild(node);
+    });
     if (visual !== 0) {
       const backs = $(`hand-p${visual}`);
       backs.replaceChildren();
@@ -240,15 +277,25 @@ function renderBoard(view) {
   if (drawn) drawnBox.appendChild(handTile(drawn, canDiscard));
   renderActions(view);
   const hint = $("hint");
-  if (view.phase === "settlement") hint.textContent = view.settlement && view.settlement.kind === "draw" ? "流局" : "結算";
-  else if (view.claim) hint.textContent = view.claim.actions.includes("win-low") && !view.claim.actions.includes("win") ? "未夠番" : "可以食牌";
-  else if (view.currentTurn === ui.mySeat && view.phase === "discard") hint.textContent = view.selfActions.winBlocked ? `未夠番（${view.selfActions.totalFan}番）` : "請出牌";
-  else hint.textContent = "等待其他雀友";
+  if (view.phase === "settlement") hint.textContent = view.settlement && view.settlement.kind === "draw" ? "呢局冇人食糊，流局啦" : "計緊分啦";
+  else if (view.claim) {
+    const secs = claimSecondsLeft();
+    if (view.claim.actions.includes("win-low") && !view.claim.actions.includes("win")) {
+      hint.textContent = secs != null ? `仲未夠番呀，再諗過？（仲有 ${secs} 秒）` : "仲未夠番呀";
+    } else {
+      hint.textContent = secs != null ? `有得食牌呀！快啲諗，仲有 ${secs} 秒` : "有得食牌呀！快啲諗清楚";
+    }
+  } else if (view.currentTurn === ui.mySeat && view.phase === "discard") hint.textContent = view.selfActions.winBlocked ? `仲未夠番呀（${view.selfActions.totalFan}番）` : "到你出牌啦";
+  else if ((view.phase === "claim" || view.phase === "rob") && claimSecondsLeft() != null) hint.textContent = `等緊大家諗清楚，仲有 ${claimSecondsLeft()} 秒`;
+  else hint.textContent = "等緊其他人喎";
 }
 
 function handTile(tile, clickable) {
   const node = tileFace(tile, false, false);
-  if (clickable) node.addEventListener("click", () => onDiscard(tile));
+  if (clickable) {
+    node.classList.add("playable");
+    node.addEventListener("click", () => onDiscard(tile));
+  }
   return node;
 }
 
@@ -262,26 +309,100 @@ function button(label, className, onClick, disabled = false) {
   return node;
 }
 
+function miniTiles(tiles, highlightLast) {
+  const wrap = document.createElement("div");
+  wrap.className = "claim-hint-tiles";
+  tiles.forEach((tile, idx) => {
+    const node = tileFace(tile, true, false);
+    if (highlightLast && idx === tiles.length - 1) node.classList.add("last-discard");
+    wrap.appendChild(node);
+  });
+  return wrap;
+}
+
+function claimHintRow(label, tiles, note, highlightLast) {
+  const row = document.createElement("div");
+  row.className = "claim-hint";
+  const tag = document.createElement("span");
+  tag.className = "claim-hint-label";
+  tag.textContent = label;
+  row.appendChild(tag);
+  if (tiles && tiles.length) row.appendChild(miniTiles(tiles, highlightLast));
+  if (note) {
+    const hint = document.createElement("span");
+    hint.className = "claim-hint-note";
+    hint.textContent = note;
+    row.appendChild(hint);
+  }
+  return row;
+}
+
+function renderClaimHints(claim) {
+  const box = document.createElement("div");
+  box.className = "claim-hints";
+  const discard = claim.tile;
+  if (claim.actions.includes("win")) {
+    const note = claim.patternName
+      ? `呢隻就啱啦：${claim.patternName}${claim.totalFan ? `，${claim.totalFan}番` : ""}`
+      : "呢隻打出嚟，你好似食到糊喎！";
+    box.appendChild(claimHintRow(claim.kind === "rob" ? "搶槓" : "食糊", discard ? [discard] : [], note, true));
+  } else if (claim.actions.includes("win-low")) {
+    const note = claim.totalFan ? `得 ${claim.totalFan} 番，仲未夠起糊` : "番數未夠，暫時食唔到";
+    box.appendChild(claimHintRow("未夠番", discard ? [discard] : [], note, true));
+  }
+  if (claim.actions.includes("kong") && discard) {
+    box.appendChild(claimHintRow("開槓", [discard, discard, discard, discard], "三隻加埋打出嚟嗰隻", false));
+  }
+  if (claim.actions.includes("pong") && discard) {
+    box.appendChild(claimHintRow("碰", [discard, discard, discard], "兩隻加埋打出嚟嗰隻", false));
+  }
+  (claim.chiCombos || []).forEach((combo) => {
+    const tiles = [...(combo.tiles || [])];
+    if (discard) tiles.push(discard);
+    box.appendChild(claimHintRow("上", tiles, "呢組可以上", true));
+  });
+  return box;
+}
+
 function renderActions(view) {
   const panel = $("actions");
   panel.replaceChildren();
   if (ui.dealing || !view) return;
   if (view.claim) {
+    startClaimWindow(view);
     const claim = view.claim;
-    if (claim.actions.includes("win")) panel.appendChild(button(claim.kind === "rob" ? "搶槓" : "食糊", "act-win", () => onClaim({ action: "win" })));
-    if (claim.actions.includes("win-low") && !claim.actions.includes("win")) panel.appendChild(button("未夠番", "act-block", () => {}, true));
-    if (claim.actions.includes("kong")) panel.appendChild(button("槓", "act-kong", () => onClaim({ action: "kong" })));
-    if (claim.actions.includes("pong")) panel.appendChild(button("碰", "act-pong", () => onClaim({ action: "pong" })));
+    const windowBox = document.createElement("div");
+    windowBox.className = "claim-window";
+    const timer = document.createElement("div");
+    timer.id = "claim-timer";
+    timer.className = "claim-timer";
+    const secs = claimSecondsLeft();
+    timer.innerHTML = `仲有 <strong>${secs == null ? "—" : secs}</strong> 秒諗清楚`;
+    if (secs != null && secs <= 2) timer.classList.add("is-low");
+    windowBox.appendChild(timer);
+    windowBox.appendChild(renderClaimHints(claim));
+    const buttons = document.createElement("div");
+    buttons.className = "claim-buttons";
+    if (claim.actions.includes("win")) buttons.appendChild(button(claim.kind === "rob" ? "搶槓" : "食糊", "act-win", () => onClaim({ action: "win" })));
+    if (claim.actions.includes("win-low") && !claim.actions.includes("win")) buttons.appendChild(button("未夠番", "act-block", () => {}, true));
+    if (claim.actions.includes("kong")) buttons.appendChild(button("開槓", "act-kong", () => onClaim({ action: "kong" })));
+    if (claim.actions.includes("pong")) buttons.appendChild(button("碰", "act-pong", () => onClaim({ action: "pong" })));
     claim.chiCombos.forEach((combo) => {
-      panel.appendChild(button(`上 ${combo.label}`, "act-chi", () => onClaim({ action: "chi", combo })));
+      const label = combo.label ? `上 ${combo.label}` : "上";
+      buttons.appendChild(button(label, "act-chi", () => onClaim({ action: "chi", combo })));
     });
-    panel.appendChild(button("過", "act-pass", () => onClaim({ action: "pass" })));
+    buttons.appendChild(button("甚麼都不做", "act-pass", () => onClaim({ action: "pass" })));
+    if (!ui.claimThinkUsed) {
+      buttons.appendChild(button("再想一想", "act-think", onClaimThinkMore));
+    }
+    windowBox.appendChild(buttons);
+    panel.appendChild(windowBox);
     return;
   }
   const self = view.selfActions;
   if (!self || view.currentTurn !== ui.mySeat || view.phase !== "discard") return;
-  if (self.canWin) panel.appendChild(button("自摸", "act-win", onSelfWin));
-  if (self.winBlocked) panel.appendChild(button("未夠番", "act-block", () => {}, true));
+  if (self.canWin) panel.appendChild(button("自摸啦", "act-win", onSelfWin));
+  if (self.winBlocked) panel.appendChild(button("仲未夠番", "act-block", () => {}, true));
   self.concealedKongs.forEach((option) => {
     panel.appendChild(button("暗槓", "act-kong", () => onConcealed(option.code)));
   });
@@ -293,8 +414,28 @@ function renderActions(view) {
 function speak(seat, action) {
   const visual = visualOf(seat);
   const node = $(`speech-p${visual}`);
-  node.textContent = BUBBLE[action] || "";
-  node.classList.remove("show");
+  if (!node) return;
+  const word = BUBBLE[action] || "";
+  node.replaceChildren();
+  node.className = "speech";
+  const artSrc = BUBBLE_ASSETS[action];
+  if (artSrc) {
+    const img = document.createElement("img");
+    img.className = "speech-art";
+    img.alt = word;
+    img.decoding = "async";
+    img.addEventListener("error", () => {
+      img.remove();
+      node.classList.remove("has-art");
+    });
+    img.src = artSrc;
+    node.classList.add("has-art");
+    node.appendChild(img);
+  }
+  const label = document.createElement("span");
+  label.className = "speech-word";
+  label.textContent = word;
+  node.appendChild(label);
   void node.offsetWidth;
   node.classList.add("show");
   SoundManager.speak(action, seat);
@@ -327,11 +468,252 @@ function later(fn, ms) {
   }, ms);
 }
 
+const CLAIM_WAIT_MS = 6000;
+const CLAIM_THINK_MS = 5000;
+
+function isDemoClaim() {
+  try {
+    return new URLSearchParams(window.location.search).has("demoClaim");
+  } catch (err) {
+    return false;
+  }
+}
+
+function claimSecondsLeft() {
+  if (!ui.claimDeadline) return null;
+  return Math.max(0, Math.ceil((ui.claimDeadline - Date.now()) / 1000));
+}
+
+function claimKeyOf(view) {
+  if (!view || (view.phase !== "claim" && view.phase !== "rob")) return null;
+  const tile = (view.claim && view.claim.tile) || (view.lastDiscard && view.lastDiscard.tile);
+  const from = (view.claim && view.claim.fromSeat) || (view.lastDiscard && view.lastDiscard.seat);
+  if (!tile) return null;
+  const code = typeof tile === "string" ? tile : tileCode(tile);
+  return `${view.phase}:${from}:${code}`;
+}
+
+function clearClaimWindow() {
+  ui.claimKey = null;
+  ui.claimDeadline = 0;
+  ui.claimThinkUsed = false;
+  if (ui.claimTick) {
+    clearInterval(ui.claimTick);
+    ui.claimTick = 0;
+  }
+  (ui.claimAiTimers || []).forEach((id) => clearTimeout(id));
+  ui.claimAiTimers = [];
+  ui.claimAiSeats = new Set();
+}
+
+function updateClaimTimerLabel() {
+  const node = $("claim-timer");
+  const secs = claimSecondsLeft();
+  if (node) {
+    const strong = node.querySelector("strong");
+    if (strong) strong.textContent = secs == null ? "—" : String(secs);
+    node.classList.toggle("is-low", secs != null && secs <= 2);
+  }
+  const hint = $("hint");
+  const view = currentView();
+  if (hint && view && (view.phase === "claim" || view.phase === "rob") && secs != null) {
+    if (view.claim) {
+      if (view.claim.actions.includes("win-low") && !view.claim.actions.includes("win")) {
+        hint.textContent = `仲未夠番呀，再諗過？（仲有 ${secs} 秒）`;
+      } else {
+        hint.textContent = `有得食牌呀！快啲諗，仲有 ${secs} 秒`;
+      }
+    } else {
+      hint.textContent = `等緊大家諗清楚，仲有 ${secs} 秒`;
+    }
+  }
+}
+
+function onClaimThinkMore() {
+  if (ui.claimThinkUsed || !ui.claimDeadline) return;
+  ui.claimThinkUsed = true;
+  ui.claimDeadline += CLAIM_THINK_MS;
+  const view = currentView();
+  if (view) renderActions(view);
+  updateClaimTimerLabel();
+}
+
+function startClaimWindow(view) {
+  const key = claimKeyOf(view);
+  if (!key) return;
+  if (ui.claimKey === key) return;
+  clearClaimWindow();
+  ui.claimKey = key;
+  ui.claimDeadline = Date.now() + CLAIM_WAIT_MS;
+  ui.claimThinkUsed = false;
+  const gen = ui.generation;
+  const thisKey = key;
+  ui.claimTick = setInterval(() => {
+    if (gen !== ui.generation || ui.claimKey !== thisKey) {
+      clearInterval(ui.claimTick);
+      ui.claimTick = 0;
+      return;
+    }
+    updateClaimTimerLabel();
+    if (Date.now() >= ui.claimDeadline) finishClaimWindow("timeout");
+  }, 200);
+}
+
+function finishClaimWindow(reason) {
+  if (!ui.claimKey) return;
+  const key = ui.claimKey;
+  // 先清 key，避免 interval 重入。
+  ui.claimKey = null;
+  if (ui.claimTick) {
+    clearInterval(ui.claimTick);
+    ui.claimTick = 0;
+  }
+  (ui.claimAiTimers || []).forEach((id) => clearTimeout(id));
+  ui.claimAiTimers = [];
+  ui.claimAiSeats = new Set();
+  ui.claimDeadline = 0;
+
+  if (ui.mode === "online") {
+    const view = currentView();
+    if (reason === "timeout" && view && view.claim) {
+      onClaim({ action: "pass" });
+    }
+    return;
+  }
+  if (!ui.match || (ui.match.phase !== "claim" && ui.match.phase !== "rob")) return;
+  const prevSeq = ui.match.eventSeq || 0;
+  if (reason === "timeout" || openClaims(ui.match).length) {
+    resolveClaims(ui.match, { forcePass: true });
+  } else {
+    resolveClaims(ui.match);
+  }
+  playLogSince(prevSeq);
+  pump();
+  if (ui.claimKey === key) clearClaimWindow();
+}
+
+function tryResolveClaimWindow() {
+  if (ui.mode !== "offline" || !ui.match) return;
+  if (ui.match.phase !== "claim" && ui.match.phase !== "rob") {
+    clearClaimWindow();
+    return;
+  }
+  const prevSeq = ui.match.eventSeq || 0;
+  // 唔用 force：有人已經答咗高優先（食糊／碰）就會自動幫唔再影響結果嘅座位過。
+  resolveClaims(ui.match);
+  if (ui.match.phase !== "claim" && ui.match.phase !== "rob") {
+    playLogSince(prevSeq);
+    clearClaimWindow();
+    pump();
+  } else if (openClaims(ui.match).length === 0) {
+    finishClaimWindow("all-answered");
+  }
+}
+
+function playLogSince(prevSeq) {
+  if (!ui.match) return;
+  (ui.match.log || []).filter((event) => (event.seq || 0) > prevSeq).forEach((event) => {
+    if (event.type === "pong") speak(event.seat, "pong");
+    else if (event.type === "chi") speak(event.seat, "chi");
+    else if (event.type === "kong" || event.type === "concealed_kong" || event.type === "added_kong") speak(event.seat, "kong");
+    else if (event.type === "win") {
+      speak(event.seat, "win");
+      SoundManager.playVictory();
+    } else if (event.type === "self_draw") {
+      speak(event.seat, "self");
+      SoundManager.playVictory();
+    }
+  });
+}
+
+function takeCodeFromList(list, code) {
+  const index = list.findIndex((tile) => tileCode(tile) === code);
+  if (index < 0) return null;
+  return list.splice(index, 1)[0];
+}
+
+function takeCodeFromState(state, code) {
+  let tile = takeCodeFromList(state.wall, code);
+  if (tile) return tile;
+  for (let seat = 0; seat < 4; seat += 1) {
+    tile = takeCodeFromList(state.hands[seat], code);
+    if (tile) return tile;
+  }
+  return null;
+}
+
+/**
+ * 開發用：網址加 ?demoClaim=1，開單機局並喺骰仔完結後
+ * 由上家打出三筒，令玩家可以食糊同碰，方便睇 6 秒考慮窗、組合提示同「再想一想」。
+ * 唔會喺大廳加掣。
+ */
+function setupDemoClaim(state) {
+  const humanCodes = ["3t", "3t", "1w", "2w", "3w", "4w", "5w", "6w", "7w", "8w", "9w", "E", "E"];
+  const discardCode = "3t";
+  const all = [...state.wall];
+  state.hands.forEach((hand) => all.push(...hand));
+  state.wall = all;
+  state.hands = [[], [], [], []];
+  state.melds = [[], [], [], []];
+  state.rivers = [[], [], [], []];
+  state.flowers = [[], [], [], []];
+  humanCodes.forEach((code) => {
+    const tile = takeCodeFromState(state, code);
+    if (tile) state.hands[0].push(tile);
+  });
+  const discardTile = takeCodeFromState(state, discardCode);
+  if (!discardTile) return false;
+  // 其餘座位由牌牆補返正確隻數：上家（3）14 隻（包埋要打出嗰隻），其餘 13 隻。
+  for (let seat = 1; seat <= 3; seat += 1) {
+    const need = seat === 3 ? 13 : 13;
+    while (state.hands[seat].length < need && state.wall.length) {
+      state.hands[seat].push(state.wall.shift());
+    }
+    sortHand(state.hands[seat]);
+  }
+  sortHand(state.hands[0]);
+  state.hands[3].push(discardTile);
+  state.currentTurn = 3;
+  state.drawnTileId = discardTile.id;
+  state.phase = "discard";
+  state.pending = null;
+  state.lastDiscard = null;
+  const result = discardById(state, 3, discardTile.id);
+  return result.ok;
+}
+
+function hookTitleLogo() {
+  const img = $("hero-title-logo");
+  const fallback = $("hero-title-fallback");
+  if (!img || !fallback) return;
+  const showFallback = () => {
+    img.classList.add("is-missing");
+    fallback.hidden = false;
+  };
+  const showImage = () => {
+    img.classList.remove("is-missing");
+    fallback.hidden = true;
+  };
+  img.addEventListener("error", showFallback);
+  img.addEventListener("load", showImage);
+  if (img.complete) {
+    if (img.naturalWidth > 0) showImage();
+    else showFallback();
+  } else {
+    // 未載入完先顯示文字，避免大廳中間空咗一截。
+    fallback.hidden = false;
+  }
+}
+
 function launchLocal(nextRound) {
   ui.mode = "offline";
+  ui.roomId = null;
   ui.generation += 1;
   clearTimeout(ui.timer);
+  clearClaimWindow();
   closeModal("modal-score");
+  $("net-banner").classList.remove("show");
+  $("net-banner").textContent = "";
   if (!ui.match || !nextRound) {
     ui.match = createTable({
       minFan: ui.minFan,
@@ -348,6 +730,7 @@ function launchLocal(nextRound) {
   animateDice(ui.match.dice, () => {
     if (gen !== ui.generation) return;
     finishDice(ui.match);
+    if (isDemoClaim() && !nextRound) setupDemoClaim(ui.match);
     pump();
   });
 }
@@ -366,25 +749,40 @@ function pump() {
     return;
   }
   if (match.phase === "claim" || match.phase === "rob") {
-    const claim = openClaims(match)[0];
-    if (!claim) {
+    const pending = openClaims(match);
+    if (!pending.length) {
+      const prevSeq = match.eventSeq || 0;
       resolveClaims(match);
+      playLogSince(prevSeq);
+      clearClaimWindow();
       if (match.phase !== "claim" && match.phase !== "rob") pump();
       return;
     }
-    if (ui.players[claim.seat] && ui.players[claim.seat].isAi) {
-      later(() => {
+    const view = viewFor(match, ui.mySeat);
+    startClaimWindow(view);
+    const gen = ui.generation;
+    if (!ui.claimAiSeats) ui.claimAiSeats = new Set();
+    pending.forEach((claim, index) => {
+      if (!(ui.players[claim.seat] && ui.players[claim.seat].isAi)) return;
+      if (ui.claimAiSeats.has(claim.seat)) return;
+      ui.claimAiSeats.add(claim.seat);
+      const timerId = setTimeout(() => {
+        if (ui.generation !== gen) return;
+        if (!ui.match || !ui.match.pending) return;
+        const live = ui.match.pending.claims.find((item) => item.seat === claim.seat && !item.response);
+        if (!live) return;
         const decision = decideClaim({
-          claim: { ...claim, tile: match.pending.tile },
-          hand: match.hands[claim.seat],
-          seatWind: seatWind(claim.seat, match.dealerSeat),
-          roundWind: match.roundWind,
+          claim: { ...live, tile: ui.match.pending.tile },
+          hand: ui.match.hands[claim.seat],
+          seatWind: seatWind(claim.seat, ui.match.dealerSeat),
+          roundWind: ui.match.roundWind,
         });
-        if (decision.action !== "pass") speak(claim.seat, decision.action === "win" ? "win" : decision.action);
-        answerClaim(match, claim.seat, decision);
-        pump();
-      }, 520);
-    }
+        answerClaim(ui.match, claim.seat, decision, { defer: true });
+        tryResolveClaimWindow();
+      }, 480 + index * 180);
+      ui.claimAiTimers.push(timerId);
+    });
+    return;
   }
 }
 
@@ -465,6 +863,7 @@ function onAdded(code) {
 
 function onClaim(response) {
   if (ui.mode === "online") {
+    clearClaimWindow();
     const version = ui.netView.version;
     if (response.action === "pass") onlineAction(() => Net.passClaim(ui.roomId, version));
     else if (response.action === "win") onlineAction(() => Net.winHand(ui.roomId, version));
@@ -476,13 +875,16 @@ function onClaim(response) {
     }
     return;
   }
-  if (response.action !== "pass") {
-    const kind = response.action === "win" ? (ui.match.pending && ui.match.pending.kind === "rob" ? "win" : "win") : response.action;
-    speak(ui.mySeat, kind);
-    if (response.action === "win") SoundManager.playVictory();
+  const prevSeq = ui.match.eventSeq || 0;
+  answerClaim(ui.match, ui.mySeat, response, { defer: true });
+  resolveClaims(ui.match);
+  if (ui.match.phase !== "claim" && ui.match.phase !== "rob") {
+    playLogSince(prevSeq);
+    clearClaimWindow();
+    pump();
+    return;
   }
-  answerClaim(ui.match, ui.mySeat, response);
-  pump();
+  renderBoard(viewFor(ui.match, ui.mySeat));
 }
 
 function showSettlement(settlement) {
@@ -599,18 +1001,20 @@ async function setSeat(seat, makeAi) {
     return;
   }
   const used = ui.players.map((player) => player.name);
-  ui.players[seat] = makeAi ? aiSeat(seat, used) : emptySeat(seat);
+  const usedAvatars = ui.players.map((player) => player.avatar).filter(Boolean);
+  ui.players[seat] = makeAi ? aiSeat(seat, used, usedAvatars) : emptySeat(seat);
   renderWaiting();
 }
 
 function fillEmptyWithAi() {
   const used = ui.players.map((player) => player.name);
-  ui.players = ui.players.map((player, seat) => (player.isEmpty ? aiSeat(seat, used) : player));
+  const usedAvatars = ui.players.map((player) => player.avatar).filter(Boolean);
+  ui.players = ui.players.map((player, seat) => (player.isEmpty ? aiSeat(seat, used, usedAvatars) : player));
 }
 
 function startOfflineFromWaiting() {
   if (ui.players.some((player) => !player.isEmpty && !player.isAi && !player.ready)) {
-    window.alert("仲有人未準備。");
+    window.alert("仲有人未準備好喎，再等陣啦。");
     return;
   }
   fillEmptyWithAi();
@@ -625,7 +1029,8 @@ function quickPlay() {
   ui.isHost = true;
   ui.roomCode = "單機";
   const used = [ui.profile.name];
-  ui.players = [meSeat(0, true), aiSeat(1, used), aiSeat(2, used), aiSeat(3, used)];
+  const usedAvatars = [ui.profile.avatar].filter(Boolean);
+  ui.players = [meSeat(0, true), aiSeat(1, used, usedAvatars), aiSeat(2, used, usedAvatars), aiSeat(3, used, usedAvatars)];
   ui.match = null;
   launchLocal(false);
 }
@@ -653,7 +1058,7 @@ async function createOnline() {
     avatar: ui.profile.avatar,
   });
   if (!result.ok) {
-    window.alert(result.message || "開房失敗，改為單機房。");
+    window.alert(result.message || "開房唔成，改為自己開枱啦。");
     createOffline();
     return;
   }
@@ -666,17 +1071,20 @@ async function createOnline() {
 async function joinOnline() {
   const code = $("room-code").value.trim();
   if (!/^\d{4,6}$/.test(code)) {
-    window.alert("房號要 4 至 6 位數字。");
+    window.alert("房號要 4 至 6 位數字呀。");
     return;
   }
-  if (!Net.connected()) {
-    window.alert("未連上 Supabase，單機模式入唔到別人嘅房。");
+  const ready = await Net.autoConnect();
+  if (!ready.ok || !Net.connected()) {
+    setBadge("off", "單機開枱");
+    window.alert("而家連唔到課堂房間，入唔到別人嘅房。不如先自己開枱，對三個電腦過兩圈？");
     return;
   }
+  setBadge("on", "已接通");
   saveProfile();
   const result = await Net.joinRoom({ code, name: ui.profile.name, avatar: ui.profile.avatar });
   if (!result.ok) {
-    window.alert(result.message || "入房失敗");
+    window.alert(result.message || "入房唔成喎");
     return;
   }
   applyRoom(result.view, false);
@@ -733,9 +1141,11 @@ function adaptView(view) {
 
 async function refreshOnline() {
   if (ui.mode !== "online" || !ui.roomId || ui.busy) return;
-  const result = await Net.getGameView(ui.roomId);
+  const roomId = ui.roomId;
+  const result = await Net.getGameView(roomId);
+  if (ui.mode !== "online" || ui.roomId !== roomId) return;
   if (!result.ok) {
-    $("net-banner").textContent = "連線中斷，正在重試…";
+    $("net-banner").textContent = "斷咗線，再試緊接通…";
     $("net-banner").classList.add("show");
     return;
   }
@@ -755,6 +1165,8 @@ async function refreshOnline() {
       setTimeout(() => playNetEvent(event), index * 280);
     });
     if (ui.netView.settlement && ui.netView.phase === "settlement") showSettlement(ui.netView.settlement);
+    if (ui.netView.claim) startClaimWindow(ui.netView);
+    else if (ui.netView.phase !== "claim" && ui.netView.phase !== "rob") clearClaimWindow();
   } else {
     show("screen-waiting");
     renderWaiting();
@@ -782,7 +1194,7 @@ async function onlineAction(fn) {
     const result = await fn();
     if (!result.ok) {
       if (String(result.message || "").includes("version")) await refreshOnline();
-      else window.alert(result.message || "動作失敗");
+      else window.alert(result.message || "呢吓唔得喎，再試過啦。");
       return;
     }
     applyRoom(result.view, ui.isHost);
@@ -852,24 +1264,33 @@ function bind() {
     $("tab-api").classList.remove("active");
   });
   $("btn-save-sb").addEventListener("click", async () => {
-    const result = await Net.saveAndConnect($("sb-url").value.trim(), $("sb-key").value.trim());
+    const url = $("sb-url").value.trim();
+    const key = $("sb-key").value.trim();
+    const result = url || key ? await Net.saveAndConnect(url, key) : await Net.clearConfig();
     if (!result.ok) {
       window.alert(result.message);
-      setBadge("off", "單機模式");
+      if (!Net.connected()) setBadge("off", "單機開枱");
       return;
     }
-    setBadge("on", "已匿名連線");
+    setBadge("on", "已接通");
     closeModal("modal-settings");
   });
   $("btn-clear-sb").addEventListener("click", async () => {
-    await Net.clearConfig();
     $("sb-url").value = "";
     $("sb-key").value = "";
-    setBadge("off", "單機模式");
+    const result = await Net.clearConfig();
+    setBadge(result.ok ? "on" : "off", result.ok ? "已接通" : "單機開枱");
   });
-  $("btn-create").addEventListener("click", () => {
-    if (Net.connected()) createOnline();
-    else createOffline();
+  $("btn-create").addEventListener("click", async () => {
+    const result = await Net.autoConnect();
+    if (!result.ok || !Net.connected()) {
+      setBadge("off", "單機開枱");
+      window.alert("而家連唔到課堂房間，先開單機房。其他機入唔到呢間，你可以對電腦打。");
+      createOffline();
+      return;
+    }
+    setBadge("on", "已接通");
+    createOnline();
   });
   $("btn-join").addEventListener("click", joinOnline);
   $("btn-quick").addEventListener("click", quickPlay);
@@ -877,7 +1298,16 @@ function bind() {
   $("btn-leave").addEventListener("click", async () => {
     ui.generation += 1;
     clearTimeout(ui.timer);
-    if (ui.mode === "online") await Net.leaveRoom(ui.roomId);
+    clearClaimWindow();
+    if (ui.mode === "online" && ui.roomId) {
+      const roomId = ui.roomId;
+      ui.mode = "offline";
+      ui.roomId = null;
+      $("net-banner").classList.remove("show");
+      $("net-banner").textContent = "";
+      await Net.unsubscribe();
+      await Net.leaveRoom(roomId);
+    }
     ui.match = null;
     show("screen-lobby");
   });
@@ -914,10 +1344,34 @@ function bind() {
   });
 }
 
+function updatePreloader(percent) {
+  const text = $("preloader-text");
+  const bar = $("preloader-bar");
+  if (text) text.textContent = `等等，執凳出牌先… ${percent}%`;
+  if (bar) bar.style.width = `${percent}%`;
+}
+
+function hidePreloader() {
+  const pre = $("preloader");
+  if (!pre) return;
+  pre.classList.add("done");
+  const remove = () => pre.remove();
+  pre.addEventListener("transitionend", remove, { once: true });
+  setTimeout(remove, 800);
+}
+
 async function boot() {
+  try {
+    await preloadAllAssets((_loaded, _total, percent) => updatePreloader(percent));
+  } catch (err) {
+    const text = $("preloader-text");
+    if (text) text.textContent = "有啲圖未載入到，不過都開到枱。";
+  }
+  hidePreloader();
+  hookTitleLogo();
   const cachedName = localStorage.getItem("mj_player_name");
   const cachedAvatar = localStorage.getItem("mj_player_avatar");
-  ui.profile.avatar = cachedAvatar || AVATARS[0].uri;
+  ui.profile.avatar = normalizeStoredAvatar(cachedAvatar);
   $("player-name").value = cachedName || randomNickname();
   saveProfile();
   renderAvatarGrid();
@@ -925,15 +1379,17 @@ async function boot() {
   $("btn-sound-toggle").textContent = SoundManager.enabled ? "音效開" : "音效關";
   const stored = Net.loadStoredConfig();
   if (stored.url) $("sb-url").value = stored.url;
+  // 金鑰只放入 type=password 欄位，畫面唔會顯示明文
   if (stored.key) $("sb-key").value = stored.key;
-  if (stored.url && stored.key) {
-    const result = await Net.connect(stored.url, stored.key);
-    setBadge(result.ok ? "on" : "off", result.ok ? "已匿名連線" : "單機模式");
-  }
   bind();
+  setBadge("off", "接通緊");
+  const result = await Net.autoConnect();
+  setBadge(result.ok ? "on" : "off", result.ok ? "已接通" : "單機開枱");
   setInterval(() => {
     if (ui.mode === "online" && ui.roomId) Net.touch(ui.roomId);
   }, 20000);
+  // 開發用：?demoClaim=1 自動開單機局，跳去出牌考慮窗（大廳唔另加掣）。
+  if (isDemoClaim()) setTimeout(() => quickPlay(), 350);
 }
 
 boot();
