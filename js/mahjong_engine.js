@@ -858,7 +858,7 @@ export function legalSelfActions(state, seat) {
   };
 }
 
-export function discardById(state, seat, tileId) {
+export function discardById(state, seat, tileId, opts = {}) {
   if (state.phase !== "discard" || state.currentTurn !== seat) {
     return { ok: false, reason: "而家唔係你出牌" };
   }
@@ -878,7 +878,9 @@ export function discardById(state, seat, tileId) {
     meldIndex: null,
     claims: buildClaims(state, seat, tile, "discard"),
   };
-  resolveClaims(state);
+  autoPassInertClaims(state);
+  // defer：等畫面顯示棄牌／考慮窗，先唔即刻過牌同埋摸牌。
+  if (!opts.defer) resolveClaims(state);
   return { ok: true };
 }
 
@@ -919,6 +921,29 @@ function buildClaims(state, fromSeat, tile, kind) {
 export function openClaims(state) {
   if (!state.pending) return [];
   return state.pending.claims.filter((claim) => claim.response == null);
+}
+
+/** 呢個座位有嘢要自己決定：上／碰／開槓／食糊，或者要睇「未夠番」。 */
+export function claimIsActionable(claim) {
+  if (!claim) return false;
+  return claim.actions.some((action) => (
+    action === "win" || action === "kong" || action === "pong" || action === "chi" || action === "win-low"
+  ));
+}
+
+export function actionableOpenClaims(state) {
+  return openClaims(state).filter(claimIsActionable);
+}
+
+/** 冇得上／碰／槓／食糊（亦唔係未夠番提示）嘅座位即刻當過，但唔會結束考慮窗。 */
+export function autoPassInertClaims(state) {
+  if (!state.pending) return state;
+  for (const claim of state.pending.claims) {
+    if (!claim.response && !claimIsActionable(claim)) {
+      claim.response = { action: "pass" };
+    }
+  }
+  return state;
 }
 
 export function answerClaim(state, seat, response, opts = {}) {
