@@ -340,11 +340,11 @@ function renderBoard(view) {
   const dealer = ui.players[view.dealerSeat];
   $("dealer-label").textContent = `莊家 ${dealer ? dealer.name : ""}`;
   $("tiles-label").textContent = `牌牆 ${view.tilesLeft} 隻`;
-  if (isPaoMaZai(view.rules)) {
-    const mode = view.rules.winMode === "selfdraw" ? "只能自摸" : "點炮／自摸皆可";
-    $("rules-label").textContent = `跑馬仔 · ${mode} · 底分 ${view.rules.baseScore || 10} 分`;
-  } else {
-    $("rules-label").textContent = `起糊${view.rules.minFan}番 · 封頂${view.rules.maxFan}番`;
+  // 枱中唔再顯示起糊／封頂或跑馬仔規則字；大廳同等待室設定仍然保留。
+  const rulesLabel = $("rules-label");
+  if (rulesLabel) {
+    rulesLabel.textContent = "";
+    rulesLabel.hidden = true;
   }
   renderDice(view.dice || [1, 1, 1]);
 
