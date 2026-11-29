@@ -7,6 +7,13 @@ import {
 import { SoundManager } from "./sound.js";
 import { decideClaim, decideSelfTurn, randomNickname } from "./ai.js";
 import * as Net from "./supabase_sync.js";
+import {
+  AVATARS,
+  TILE_BACK_SRC,
+  getTileSrcByCode,
+  isValidAvatarSrc,
+  preloadAllAssets,
+} from "./assets.js";
 
 const $ = (id) => document.getElementById(id);
 const BUBBLE = { chi: "上！", pong: "碰！", kong: "槓！", win: "食糊！", self: "自摸！" };
@@ -26,30 +33,10 @@ const ui = {
   match: null,
   timer: 0,
   netView: null,
-  profile: { name: "", avatar: "" },
+  profile: { name: "", avatar: AVATARS[0].uri },
   dealing: false,
   busy: false,
 };
-
-function face(bg, extra) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="${bg}"/>${extra}<circle cx="50" cy="62" r="26" fill="#ffe0c2"/><circle cx="41" cy="60" r="3" fill="#2b2118"/><circle cx="59" cy="60" r="3" fill="#2b2118"/><path d="M43 72 Q50 80 57 72" stroke="#d4534e" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
-const AVATARS = [
-  face("#ef9a4a", `<path d="M28 40 L18 18 L42 34Z" fill="#ef9a4a"/><path d="M72 40 L82 18 L58 34Z" fill="#ef9a4a"/>`),
-  face("#f6d36b", `<circle cx="50" cy="34" r="22" fill="#e0ac2b"/>`),
-  face("#ff8a65", `<path d="M22 48 Q30 20 40 40" fill="#ff8a65"/><path d="M78 48 Q70 20 60 40" fill="#ff8a65"/>`),
-  face("#eceff1", `<circle cx="34" cy="38" r="10" fill="#333"/><circle cx="66" cy="38" r="10" fill="#333"/>`),
-  face("#81c784", `<path d="M50 16 L62 36 H38Z" fill="#2e7d32"/>`),
-  face("#f48fb1", `<path d="M30 46 Q50 18 70 46" fill="#ad1457"/>`),
-  face("#90caf9", `<rect x="28" y="24" width="44" height="10" rx="3" fill="#1565c0"/>`),
-  face("#ffccbc", `<ellipse cx="50" cy="30" rx="18" ry="12" fill="#ffab91"/>`),
-  face("#ffe082", `<path d="M32 42 L26 24 L44 36Z" fill="#f9a825"/><path d="M68 42 L74 24 L56 36Z" fill="#f9a825"/>`),
-  face("#b0bec5", `<circle cx="32" cy="36" r="10" fill="#78909c"/><circle cx="68" cy="36" r="10" fill="#78909c"/>`),
-  face("#a5d6a7", `<path d="M50 20 l6 12 h12 l-10 8 4 12-12-8-12 8 4-12-10-8h12z" fill="#2e7d32"/>`),
-  face("#ffab91", `<ellipse cx="50" cy="28" rx="16" ry="10" fill="#ef6c00"/>`),
-].map((uri, index) => ({ id: `a${index}`, uri }));
 
 function show(id) {
   document.querySelectorAll(".screen").forEach((node) => node.classList.remove("active"));
@@ -59,15 +46,30 @@ function openModal(id) { $(id).classList.add("active"); }
 function closeModal(id) { $(id).classList.remove("active"); }
 
 function setAvatar(node, avatar) {
+  if (!node) return;
   node.replaceChildren();
-  if (typeof avatar === "string" && avatar.startsWith("data:image")) {
+  if (isValidAvatarSrc(avatar)) {
     const img = document.createElement("img");
-    img.alt = "";
+    img.alt = "頭像";
+    img.decoding = "async";
     img.src = avatar;
     node.appendChild(img);
   } else {
-    node.textContent = avatar || "🀄";
+    const fallback = document.createElement("img");
+    fallback.alt = "";
+    fallback.decoding = "async";
+    fallback.src = getTileSrcByCode("Z");
+    node.appendChild(fallback);
   }
+}
+
+function normalizeStoredAvatar(cachedAvatar) {
+  if (!cachedAvatar) return AVATARS[0].uri;
+  // 將舊版預設 SVG data:image/svg+xml 自動升級為新版日式漫畫頭像，同時保留玩家上傳嘅壓縮相片
+  if (cachedAvatar.startsWith("data:image/svg+xml")) {
+    return AVATARS[0].uri;
+  }
+  return isValidAvatarSrc(cachedAvatar) ? cachedAvatar : AVATARS[0].uri;
 }
 
 function readRules() {
@@ -80,6 +82,9 @@ function saveProfile() {
   const name = $("player-name").value.trim().slice(0, 12) || randomNickname();
   $("player-name").value = name;
   ui.profile.name = name;
+  if (!isValidAvatarSrc(ui.profile.avatar)) {
+    ui.profile.avatar = AVATARS[0].uri;
+  }
   localStorage.setItem("mj_player_name", name);
   localStorage.setItem("mj_player_avatar", ui.profile.avatar);
   $("preview-name").textContent = name;
@@ -89,12 +94,14 @@ function saveProfile() {
 function renderAvatarGrid() {
   const grid = $("avatar-grid");
   grid.replaceChildren();
-  AVATARS.forEach((avatar) => {
+  AVATARS.forEach((avatar, idx) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `avatar-option${ui.profile.avatar === avatar.uri ? " selected" : ""}`;
+    button.title = `漫畫角色 ${idx + 1}`;
     const img = document.createElement("img");
-    img.alt = "頭像";
+    img.alt = `漫畫角色 ${idx + 1}`;
+    img.decoding = "async";
     img.src = avatar.uri;
     button.appendChild(img);
     button.addEventListener("click", () => {
@@ -109,13 +116,18 @@ function renderAvatarGrid() {
 function emptySeat(seat) {
   return { seat, name: "等待真人", avatar: "", isAi: false, isEmpty: true, ready: false, score: 1000, connected: true };
 }
+
 function meSeat(seat, ready) {
   return { seat, name: ui.profile.name, avatar: ui.profile.avatar, isAi: false, isEmpty: false, ready, score: 1000, connected: true };
 }
-function aiSeat(seat, used) {
+
+function aiSeat(seat, used, usedAvatars = []) {
   const name = randomNickname(Math.random, used);
   used.push(name);
-  const avatar = AVATARS[Math.floor(Math.random() * AVATARS.length)].uri;
+  const pool = AVATARS.filter((a) => !usedAvatars.includes(a.uri));
+  const pickList = pool.length > 0 ? pool : AVATARS;
+  const avatar = pickList[Math.floor(Math.random() * pickList.length)].uri;
+  usedAvatars.push(avatar);
   return {
     seat,
     name,
@@ -138,30 +150,32 @@ function currentView() {
   return viewFor(ui.match, ui.mySeat);
 }
 
+/**
+ * 使用 assets/tiles/*.png 渲染真實麻雀牌面或牌背（絕不使用純文字代替牌面）
+ */
 function tileFace(tile, small, concealed) {
   const node = document.createElement("div");
   node.className = `tile${small ? " small" : ""}`;
+  const img = document.createElement("img");
+  img.className = "tile-img";
+  img.decoding = "async";
+  img.draggable = false;
+
   if (concealed || !tile) {
     node.classList.add("back");
+    img.src = TILE_BACK_SRC;
+    img.alt = "牌背";
+    node.appendChild(img);
     return node;
   }
-  const code = tileCode(tile);
-  if (tile.suit === "w" || tile.suit === "t" || tile.suit === "s") {
-    node.classList.add(`suit-${tile.suit}`);
-    const num = document.createElement("span");
-    num.className = "tile-num";
-    num.textContent = String(tile.value);
-    const suit = document.createElement("span");
-    suit.className = "tile-suit";
-    suit.textContent = tile.suit === "w" ? "萬" : tile.suit === "t" ? "筒" : "索";
-    node.append(num, suit);
-  } else {
-    node.textContent = tileLabel(tile);
-    if (code === "Z") node.classList.add("suit-z");
-    else if (code === "F") node.classList.add("suit-f");
-    else if (code === "B") node.classList.add("suit-b");
-    else node.classList.add("suit-wind");
-  }
+
+  const code = typeof tile === "string" ? tile : tileCode(tile);
+  const label = typeof tile === "string" ? code : tileLabel(tile);
+  img.src = getTileSrcByCode(code);
+  img.alt = label;
+  node.title = label;
+  node.dataset.code = code;
+  node.appendChild(img);
   return node;
 }
 
@@ -193,6 +207,7 @@ function renderBoard(view) {
   $("tiles-label").textContent = `牌牆 ${view.tilesLeft} 隻`;
   $("rules-label").textContent = `起糊${view.rules.minFan}番 · 封頂${view.rules.maxFan}番`;
   renderDice(view.dice || [1, 1, 1]);
+
   for (let seat = 0; seat < 4; seat += 1) {
     const visual = visualOf(seat);
     const player = ui.players[seat] || emptySeat(seat);
@@ -201,6 +216,7 @@ function renderBoard(view) {
     $(`name-p${visual}`).textContent = player.name || "座位";
     $(`score-p${visual}`).textContent = `${view.scores[seat]} 分`;
     setAvatar($(`avatar-p${visual}`), player.avatar);
+
     const meldBox = $(`melds-p${visual}`);
     meldBox.replaceChildren();
     (view.melds[seat] || []).forEach((meld) => {
@@ -208,7 +224,11 @@ function renderBoard(view) {
       group.className = "meld";
       if (meld.concealed) {
         const count = meld.tiles.length || 4;
-        for (let i = 0; i < count; i += 1) group.appendChild(tileFace(null, true, true));
+        for (let i = 0; i < count; i += 1) {
+          // 自家暗槓中間兩隻翻開方便辨識，對家全蓋牌背
+          const revealSelf = visual === 0 && meld.tiles[i] && (i === 1 || i === 2);
+          group.appendChild(revealSelf ? tileFace(meld.tiles[i], true, false) : tileFace(null, true, true));
+        }
       } else {
         meld.tiles.forEach((tile) => group.appendChild(tileFace(tile, true, false)));
       }
@@ -217,9 +237,18 @@ function renderBoard(view) {
     (view.flowers[seat] || []).forEach((flower) => {
       meldBox.appendChild(tileFace(flower, true, false));
     });
+
     const river = $(`river-p${visual}`);
     river.replaceChildren();
-    (view.rivers[seat] || []).forEach((tile) => river.appendChild(tileFace(tile, true, false)));
+    const riverTiles = view.rivers[seat] || [];
+    riverTiles.forEach((tile, idx) => {
+      const node = tileFace(tile, true, false);
+      if (view.lastDiscard && view.lastDiscard.seat === seat && idx === riverTiles.length - 1) {
+        node.classList.add("last-discard");
+      }
+
+      river.appendChild(node);
+    });
     if (visual !== 0) {
       const backs = $(`hand-p${visual}`);
       backs.replaceChildren();
@@ -248,7 +277,10 @@ function renderBoard(view) {
 
 function handTile(tile, clickable) {
   const node = tileFace(tile, false, false);
-  if (clickable) node.addEventListener("click", () => onDiscard(tile));
+  if (clickable) {
+    node.classList.add("playable");
+    node.addEventListener("click", () => onDiscard(tile));
+  }
   return node;
 }
 
@@ -602,13 +634,15 @@ async function setSeat(seat, makeAi) {
     return;
   }
   const used = ui.players.map((player) => player.name);
-  ui.players[seat] = makeAi ? aiSeat(seat, used) : emptySeat(seat);
+  const usedAvatars = ui.players.map((player) => player.avatar).filter(Boolean);
+  ui.players[seat] = makeAi ? aiSeat(seat, used, usedAvatars) : emptySeat(seat);
   renderWaiting();
 }
 
 function fillEmptyWithAi() {
   const used = ui.players.map((player) => player.name);
-  ui.players = ui.players.map((player, seat) => (player.isEmpty ? aiSeat(seat, used) : player));
+  const usedAvatars = ui.players.map((player) => player.avatar).filter(Boolean);
+  ui.players = ui.players.map((player, seat) => (player.isEmpty ? aiSeat(seat, used, usedAvatars) : player));
 }
 
 function startOfflineFromWaiting() {
@@ -628,7 +662,8 @@ function quickPlay() {
   ui.isHost = true;
   ui.roomCode = "單機";
   const used = [ui.profile.name];
-  ui.players = [meSeat(0, true), aiSeat(1, used), aiSeat(2, used), aiSeat(3, used)];
+  const usedAvatars = [ui.profile.avatar].filter(Boolean);
+  ui.players = [meSeat(0, true), aiSeat(1, used, usedAvatars), aiSeat(2, used, usedAvatars), aiSeat(3, used, usedAvatars)];
   ui.match = null;
   launchLocal(false);
 }
@@ -939,10 +974,33 @@ function bind() {
   });
 }
 
+function updatePreloader(percent) {
+  const text = $("preloader-text");
+  const bar = $("preloader-bar");
+  if (text) text.textContent = `正在準備雕花麻雀同華麗牌枱… ${percent}%`;
+  if (bar) bar.style.width = `${percent}%`;
+}
+
+function hidePreloader() {
+  const pre = $("preloader");
+  if (!pre) return;
+  pre.classList.add("done");
+  const remove = () => pre.remove();
+  pre.addEventListener("transitionend", remove, { once: true });
+  setTimeout(remove, 800);
+}
+
 async function boot() {
+  try {
+    await preloadAllAssets((_loaded, _total, percent) => updatePreloader(percent));
+  } catch (err) {
+    const text = $("preloader-text");
+    if (text) text.textContent = "部分圖片未能載入，仍可繼續。";
+  }
+  hidePreloader();
   const cachedName = localStorage.getItem("mj_player_name");
   const cachedAvatar = localStorage.getItem("mj_player_avatar");
-  ui.profile.avatar = cachedAvatar || AVATARS[0].uri;
+  ui.profile.avatar = normalizeStoredAvatar(cachedAvatar);
   $("player-name").value = cachedName || randomNickname();
   saveProfile();
   renderAvatarGrid();
@@ -950,6 +1008,7 @@ async function boot() {
   $("btn-sound-toggle").textContent = SoundManager.enabled ? "音效開" : "音效關";
   const stored = Net.loadStoredConfig();
   if (stored.url) $("sb-url").value = stored.url;
+  // 金鑰只放入 type=password 欄位，畫面唔會顯示明文
   if (stored.key) $("sb-key").value = stored.key;
   bind();
   setBadge("off", "連線中");

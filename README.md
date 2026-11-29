@@ -71,4 +71,9 @@ PostgREST 預設只暴露 `public`。公開函數係 `SECURITY INVOKER` 薄包�
 - `js/sound.js` — Web Audio 骰子、出牌、食糊，同埋粵語語音（冇外部音檔）
 - `js/supabase_sync.js` — 連線同 RPC
 - `js/app.js` — 大廳、等待室、牌枱、結算
+- `js/assets.js` — 牌面、頭像同背景圖路徑，以及預載
+- `assets/tiles/` — 43 張牌面 PNG（含牌背）
+- `assets/avatars/` — `avatar_01.png` 至 `avatar_12.png`
+- `assets/ui/lobby-manga.png`、`assets/ui/table-overhead.png` — 大廳同牌枱背景
+- `ASSET_MAP.md` — 美術檔案對照
 - `sql/schema.sql` — 資料庫
