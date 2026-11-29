@@ -1519,9 +1519,24 @@ export function prepareNextRound(state) {
   return state;
 }
 
+/** 流局結算先會公開四家閉口手牌；進行中同食糊結算都唔好把其他人手牌傳出畫面。 */
+export function isDrawSettlement(state) {
+  return !!(state && state.phase === "settlement" && state.settlement && state.settlement.kind === "draw");
+}
+
+export function revealedHandsFor(state) {
+  if (!isDrawSettlement(state)) return null;
+  return (state.hands || []).map((hand) => {
+    const tiles = (hand || []).map((tile) => ({ ...tile }));
+    sortHand(tiles);
+    return tiles;
+  });
+}
+
 /**
  * 只俾畫面用。其他座位得手牌張數，冇牌面；牌牆完全唔出現。
  * 離線局嘅完整手牌仍然喺 state 入面俾 AI 計，但唔經呢個函數出街。
+ * 流局結算例外：畫面可以攞 revealedHands 公開四家剩低嘅閉口牌。
  */
 export function viewFor(state, viewerSeat) {
   const mine = state.hands[viewerSeat] || [];
@@ -1539,12 +1554,13 @@ export function viewFor(state, viewerSeat) {
     handCounts: state.hands.map((hand) => hand.length),
     myHand: mine.map((tile) => ({ ...tile })),
     drawnTileId: state.currentTurn === viewerSeat ? state.drawnTileId : null,
+    revealedHands: revealedHandsFor(state),
     melds: state.melds.map((list, seat) => list.map((meld) => ({
       type: meld.type,
       concealed: !!meld.concealed,
       added: !!meld.added,
-      // 暗槓對其他座位只係牌背，牌面唔好出現喺畫面資料入面。
-      tiles: meld.concealed && seat !== viewerSeat ? [] : meld.tiles.map((tile) => ({ ...tile })),
+      // 暗槓對其他座位只係牌背；流局開牌時四家副露（包括暗槓）一齊翻開。
+      tiles: meld.concealed && seat !== viewerSeat && !isDrawSettlement(state) ? [] : meld.tiles.map((tile) => ({ ...tile })),
     }))),
     rivers: state.rivers.map((river) => river.map((tile) => ({ ...tile }))),
     flowers: state.flowers.map((list) => list.map((tile) => ({ ...tile }))),
@@ -1640,12 +1656,16 @@ export function handFingerprint(hand) {
     .join(",");
 }
 
-/** 連莊：莊家食糊或者流局，莊家唔過。閒家食糊先過莊；過完一圈先轉圈風。 */
+/** 連莊：只有莊家食糊先連莊。流局必須過莊，由現任東家嘅下家擲骰做東。閒家食糊亦過莊；過完一圈先轉圈風。 */
 export function advanceDealer(state, winnerSeat) {
-  const drawGame = winnerSeat == null;
-  const dealerWon = winnerSeat === state.dealerSeat;
-  if (drawGame || dealerWon) {
-    return { ...state, renchan: true };
+  const dealerWon = winnerSeat != null && winnerSeat === state.dealerSeat;
+  if (dealerWon) {
+    return {
+      dealerSeat: state.dealerSeat,
+      roundWind: state.roundWind,
+      roundNumber: state.roundNumber,
+      renchan: true,
+    };
   }
   const dealerSeat = (state.dealerSeat + 1) % 4;
   let roundWind = state.roundWind;
