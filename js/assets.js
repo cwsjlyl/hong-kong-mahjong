@@ -5,6 +5,17 @@
 export const UI_ASSETS = {
   lobbyBg: "assets/ui/lobby-manga.png",
   tableBg: "assets/ui/table-overhead.png",
+  // 大廳標題圖：由 gemini-art/title-logo.png 複製為 title-logo.png。未到檔時大廳會顯示文字「放左工，開枱啦！」。
+  titleLogo: "assets/ui/title-logo.png",
+};
+
+/** 上／碰／開槓／食糊／自摸 漫畫氣泡。來源 gemini-art/bubble-*.png，未到檔時用文字氣球。 */
+export const BUBBLE_ASSETS = {
+  chi: "assets/ui/bubbles/chi.png",
+  pong: "assets/ui/bubbles/pong.png",
+  kong: "assets/ui/bubbles/kong.png",
+  win: "assets/ui/bubbles/win.png",
+  self: "assets/ui/bubbles/self.png",
 };
 
 export const TILE_BACK_SRC = "assets/tiles/back.png";
@@ -47,7 +58,15 @@ export const TILE_ASSET_MAP = (() => {
   return Object.freeze(map);
 })();
 
-/** 12 款日式漫畫預設頭像（avatar_01.png 至 avatar_12.png） */
+/**
+ * 12 款日式漫畫預設頭像（avatar_01.png 至 avatar_12.png）
+ *
+ * 頭像掛鉤：avatar_01 預留俾「李主任盛裝」——
+ * 來源 /workspace/edu-games/hong-kong-mahjong/gemini-art/lee-god-of-gamblers.png
+ * 到檔後 resize 成 256×256 PNG，寫入 assets/avatars/avatar_01.png。
+ * 舊檔備份喺 assets/avatars/avatar_01.bak.png。未到檔就沿用舊頭像，唔好自己造一張假臉。
+ * 可用 game/assets/apply-new-art.sh 一次過套入標題圖、氣泡同頭像。
+ */
 export const AVATARS = Array.from({ length: 12 }, (_, idx) => {
   const num = String(idx + 1).padStart(2, "0");
   return {
@@ -105,13 +124,15 @@ function loadSingleImage(src) {
   });
 }
 
-/** 取得所有必須預載嘅資源清單（共 57 張：42 牌面 + 1 牌背 + 12 頭像 + 2 背景） */
+/** 取得所有必須預載嘅資源清單（牌面、牌背、頭像、背景、標題圖、氣泡；缺檔唔會卡死進度條） */
 export function getAllPreloadUrls() {
   const urls = new Set([
     UI_ASSETS.lobbyBg,
     UI_ASSETS.tableBg,
+    UI_ASSETS.titleLogo,
     TILE_BACK_SRC,
     ...Object.values(TILE_ASSET_MAP),
+    ...Object.values(BUBBLE_ASSETS),
     ...AVATARS.map((a) => a.uri),
   ]);
   return Array.from(urls);

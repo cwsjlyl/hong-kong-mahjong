@@ -1,4 +1,4 @@
-# 明星三缺一 ‧ 港式麻雀全統連線版
+# 放左工，開枱啦！
 
 四個人嘅香港麻雀，靜態網頁，唔使安裝 Node，亦唔使後端伺服器。可以單機打三個電腦，或者用 Supabase 即時連線。計分係全統：有人食糊，其餘三家付同一個數。
 
@@ -71,9 +71,9 @@ PostgREST 預設只暴露 `public`。公開函數係 `SECURITY INVOKER` 薄包�
 - `js/sound.js` — Web Audio 骰子、出牌、食糊，同埋粵語語音（冇外部音檔）
 - `js/supabase_sync.js` — 連線同 RPC
 - `js/app.js` — 大廳、等待室、牌枱、結算
-- `js/assets.js` — 牌面、頭像同背景圖路徑，以及預載
-- `assets/tiles/` — 43 張牌面 PNG（含牌背）
-- `assets/avatars/` — `avatar_01.png` 至 `avatar_12.png`
-- `assets/ui/lobby-manga.png`、`assets/ui/table-overhead.png` — 大廳同牌枱背景
-- `ASSET_MAP.md` — 美術檔案對照
 - `sql/schema.sql` — 資料庫
+
+
+## 開發用：示範出牌考慮窗
+
+瀏覽器打開 `?demoClaim=1`（例如 `http://127.0.0.1:8765/?demoClaim=1`），再撳單機開枱。骰仔完結後，上家會打出三筒，令你可以食糊或者碰，方便睇 6 秒倒數、牌面組合提示、「甚麼都不做」同「再想一想」。大廳唔會出現呢個掣。

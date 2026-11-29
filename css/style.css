@@ -412,45 +412,49 @@ main {
   margin-bottom: 14px;
 }
 
-.hero-plaque {
+.hero-title-wrap {
   text-align: center;
-  padding: 12px 28px;
-  border-radius: 18px;
-  background: linear-gradient(180deg, rgba(62, 18, 12, 0.92), rgba(30, 10, 6, 0.94));
-  border: 3px solid var(--gold);
-  box-shadow:
-    0 0 0 3px rgba(183, 28, 28, 0.6),
-    0 10px 28px rgba(0, 0, 0, 0.75);
+  max-width: min(800px, 96%);
+  margin: 0 auto;
 }
 
-.hero-tag {
-  display: inline-block;
-  padding: 2px 12px;
-  border-radius: 999px;
-  background: var(--crimson);
-  border: 1px solid var(--gold);
-  color: var(--gold-bright);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 1px;
+.hero-title-logo {
+  display: block;
+  width: auto;
+  max-width: min(760px, 94vw);
+  max-height: 200px;
+  height: auto;
+  margin: 0 auto 6px;
+  object-fit: contain;
+  border-radius: 14px;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.65));
+  pointer-events: none;
 }
 
-.hero-main-title {
-  margin: 6px 0 4px;
+.hero-title-logo.is-missing {
+  display: none;
+}
+
+.hero-title-fallback {
+  margin: 0 0 6px;
   font-family: var(--font-serif);
-  font-size: clamp(24px, 4vw, 38px);
-  letter-spacing: 3px;
-  background: linear-gradient(180deg, #ffffff 0%, #ffe082 48%, #ffa000 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.8));
+  font-size: clamp(28px, 6vw, 48px);
+  font-weight: 900;
+  letter-spacing: 1px;
+  line-height: 1.2;
+  color: #ffe082;
+  text-shadow:
+    0 0 2px #7f1d1d,
+    3px 3px 0 #b71c1c,
+    0 6px 14px rgba(0, 0, 0, 0.7);
 }
 
-.hero-desc {
+.hero-sub {
   margin: 0;
-  font-size: 13px;
-  color: #f3dcc0;
+  font-size: clamp(13px, 2.2vw, 16px);
+  font-weight: 700;
+  color: #ffe0b2;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
 }
 
 .lobby {
@@ -896,43 +900,115 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 
-/* 漫畫氣泡喊聲（碰！槓！食糊！自摸！） */
+/* 日本漫畫風氣泡（上／碰／開槓／食糊／自摸）；有圖用圖，冇圖用文字爆發氣球 */
 .speech {
   display: none;
   position: absolute;
   left: 50%;
-  bottom: calc(100% + 6px);
+  bottom: calc(100% + 4px);
   transform: translateX(-50%);
-  background: radial-gradient(circle, #fffde7, #ffe082);
+  background: #fff;
   color: #b71c1c;
-  border: 3px solid #b71c1c;
-  outline: 2px solid var(--gold);
-  border-radius: 18px;
-  padding: 4px 14px;
+  border: 4px solid #111;
+  border-radius: 46% 54% 48% 52% / 58% 48% 52% 42%;
+  padding: 4px 12px 6px;
   font-family: var(--font-serif);
-  font-size: clamp(20px, 3.6vw, 30px);
+  font-size: clamp(18px, 3.2vw, 28px);
   font-weight: 900;
-  z-index: 20;
+  z-index: 24;
   white-space: nowrap;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.6);
+  text-align: center;
+  line-height: 1.1;
+  box-shadow:
+    3px 3px 0 #111,
+    0 8px 16px rgba(0, 0, 0, 0.45);
   pointer-events: none;
+  max-width: min(160px, 42vw);
+}
+
+.speech::before,
+.speech::after {
+  content: "";
+  position: absolute;
+  background: #fff;
+  border: 3px solid #111;
+  z-index: -1;
+}
+.speech::before {
+  width: 16px;
+  height: 16px;
+  left: 50%;
+  bottom: -10px;
+  transform: translateX(-70%) rotate(28deg);
+  border-radius: 4px;
+}
+.speech::after {
+  width: 9px;
+  height: 9px;
+  left: 42%;
+  bottom: -16px;
+  transform: rotate(20deg);
+  border-radius: 3px;
 }
 
 .opp.north .speech {
   bottom: auto;
-  top: calc(100% + 6px);
+  top: calc(100% + 4px);
+}
+.opp.north .speech::before,
+.opp.north .speech::after {
+  bottom: auto;
+  top: -10px;
+}
+.opp.north .speech::after { top: -16px; }
+
+#speech-p0 {
+  bottom: calc(100% + 6px);
+  top: auto;
+  z-index: 26;
+}
+
+.speech.has-art {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  max-width: min(148px, 38vw);
+}
+.speech.has-art::before,
+.speech.has-art::after {
+  display: none;
+}
+
+.speech-art {
+  display: block;
+  width: min(140px, 36vw);
+  height: auto;
+  max-height: 110px;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.55));
+}
+
+.speech-word {
+  display: block;
+  letter-spacing: 1px;
+}
+
+.speech.has-art .speech-word {
+  /* 漫畫圖已有叫喊字，唔使再疊一層文字 */
+  display: none;
 }
 
 .speech.show {
   display: block;
-  animation: mangaPop 1.25s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
+  animation: mangaPop 1.35s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
 }
 
 @keyframes mangaPop {
-  0% { transform: translateX(-50%) scale(0.3); opacity: 0; }
-  20% { transform: translateX(-50%) scale(1.15); opacity: 1; }
-  75% { transform: translateX(-50%) scale(1); opacity: 1; }
-  100% { transform: translateX(-50%) translateY(-8px) scale(0.95); opacity: 0; }
+  0% { transform: translateX(-50%) scale(0.25) rotate(-8deg); opacity: 0; }
+  18% { transform: translateX(-50%) scale(1.18) rotate(3deg); opacity: 1; }
+  72% { transform: translateX(-50%) scale(1) rotate(0deg); opacity: 1; }
+  100% { transform: translateX(-50%) translateY(-6px) scale(0.94); opacity: 0; }
 }
 
 /* 牌背與副露排列 */
@@ -1191,6 +1267,100 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 
 .action-panel:empty {
   display: none;
+}
+
+.claim-window {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.claim-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: #fff8e1;
+  border: 2px solid #e65100;
+  color: #bf360c;
+  font-weight: 900;
+  font-size: 15px;
+  letter-spacing: 0.5px;
+  box-shadow: 0 2px 0 #bf360c;
+}
+
+.claim-timer strong {
+  font-size: 20px;
+  min-width: 1.2em;
+  text-align: center;
+  color: #d50000;
+}
+
+.claim-timer.is-low {
+  background: #ffcdd2;
+  animation: claimPulse 0.7s ease-in-out infinite;
+}
+
+@keyframes claimPulse {
+  50% { transform: scale(1.04); }
+}
+
+.claim-hints {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 10px;
+  width: 100%;
+  max-width: 100%;
+}
+
+.claim-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 4px;
+  border-radius: 10px;
+  background: rgba(255, 248, 225, 0.16);
+  border: 1px solid rgba(255, 213, 79, 0.45);
+}
+
+.claim-hint-label {
+  font-weight: 900;
+  font-size: 13px;
+  color: #ffe082;
+  white-space: nowrap;
+}
+
+.claim-hint-tiles {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.claim-hint-tiles .tile {
+  width: 22px;
+  height: 30px;
+}
+
+.claim-hint-note {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffe0b2;
+}
+
+.claim-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+.act-think {
+  background: linear-gradient(180deg, #ffb74d, #ef6c00);
+  border-color: #ffe082;
 }
 
 .btn-action {
@@ -1467,8 +1637,10 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   .avatar-grid { grid-template-columns: repeat(6, 1fr); gap: 6px; }
   .avatar-option { max-width: 72px; }
   .lobby-hero { margin-bottom: 10px; }
-  .hero-plaque { padding: 8px 16px; }
-  .hero-main-title { font-size: clamp(22px, 4.2vw, 30px); letter-spacing: 2px; margin: 4px 0 2px; }
+  /* 細屏標題圖已佔中上位置，燈籠會遮住牌面 */
+  .lobby-decor-lantern { display: none; }
+  .hero-title-logo { max-height: 150px; }
+  .hero-title-fallback { font-size: clamp(24px, 7vw, 36px); }
   .ornate-panel { padding: 12px; }
   .lobby-decor-lantern { width: 40px; height: 52px; font-size: 18px; }
   .felt {
@@ -1501,9 +1673,9 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   header { padding: 6px 8px; }
   .brand p, #db-status-text { display: none; }
   .lobby-hero { margin-bottom: 8px; }
-  .hero-plaque { padding: 6px 12px; }
-  .hero-tag { font-size: 11px; }
-  .hero-desc { font-size: 12px; }
+  .hero-title-logo { max-height: 120px; max-width: min(520px, 94vw); }
+  .hero-title-fallback { font-size: clamp(22px, 8vw, 30px); }
+  .hero-sub { font-size: 12px; }
   .avatar-grid { grid-template-columns: repeat(6, 1fr); gap: 6px; }
   .avatar-option { max-width: 56px; border-radius: 8px; }
   .panel-head { margin-bottom: 8px; }
@@ -1541,6 +1713,10 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   .river-pos.west, .river-pos.east { max-width: 24%; }
   .action-panel { order: -1; }
   .btn-action { min-height: 44px; }
+  .claim-timer { font-size: 13px; }
+  .claim-timer strong { font-size: 18px; }
+  .claim-hint-tiles .tile { width: 18px; height: 25px; }
+  .speech-art { width: min(110px, 34vw); max-height: 86px; }
 }
 
 @media (max-height: 520px) and (orientation: landscape) {
@@ -1587,6 +1763,10 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   }
   .action-panel { gap: 6px; }
   .btn-action { min-height: 40px; min-width: 64px; font-size: 16px; }
+  .hero-title-logo { max-height: 64px; }
+  .claim-hints { gap: 4px 8px; }
+  .claim-hint-tiles .tile { width: 16px; height: 22px; }
+  .speech { max-width: min(120px, 28vw); font-size: 16px; }
 }
 
 /* 窄直向：手牌分兩行，保持可撳大細，避免最右幾隻出晒畫面 */

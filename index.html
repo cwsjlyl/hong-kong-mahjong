@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <title>明星三缺一 ‧ 港式麻雀全統連線版</title>
+  <title>放左工，開枱啦！</title>
   <link rel="icon" href="assets/tiles/dragon_c.png" type="image/png">
   <link rel="preload" as="image" href="assets/ui/lobby-manga.png">
   <link rel="preload" as="image" href="assets/tiles/dragon_c.png">
@@ -19,8 +19,8 @@
       <div class="preloader-emblem">
         <img src="assets/tiles/dragon_c.png" alt="紅中" width="64" height="88">
       </div>
-      <h2 class="preloader-title">港式麻雀 ‧ 雀神大廳</h2>
-      <p class="preloader-sub" id="preloader-text">正在準備雕花麻雀同華麗牌枱… 0%</p>
+      <h2 class="preloader-title">放左工，開枱啦！</h2>
+      <p class="preloader-sub" id="preloader-text">等等，執凳出牌先… 0%</p>
       <div class="preloader-bar-wrap">
         <div class="preloader-bar" id="preloader-bar"></div>
       </div>
@@ -34,8 +34,8 @@
         <img src="assets/tiles/dragon_f.png" alt="" width="28" height="38">
       </div>
       <div class="brand-titles">
-        <h1>明星三缺一 ‧ 港式麻雀</h1>
-        <p>香港麻雀全統連線版</p>
+        <h1>放左工，開枱啦！</h1>
+        <p>港式麻雀 · 開枱就打</p>
       </div>
     </div>
     <div class="header-controls">
@@ -44,22 +44,23 @@
         <span id="db-status-text">連線中</span>
       </div>
       <button class="btn-icon" id="btn-sound-toggle" type="button">音效開</button>
-      <button class="btn-icon" id="btn-settings" type="button" title="可選：改用另一個 Supabase 專案">設定</button>
+      <button class="btn-icon" id="btn-settings" type="button" title="設定">設定</button>
     </div>
   </header>
 
   <main>
     <!-- 大廳畫面（背景疊加 assets/ui/lobby-manga.png） -->
     <section id="screen-lobby" class="screen active">
-      <div class="lobby-decor-lantern left" aria-hidden="true"><span>雀</span></div>
-      <div class="lobby-decor-lantern right" aria-hidden="true"><span>神</span></div>
+      <div class="lobby-decor-lantern left" aria-hidden="true"><span>開</span></div>
+      <div class="lobby-decor-lantern right" aria-hidden="true"><span>枱</span></div>
 
       <div class="lobby-wrap">
         <div class="lobby-hero">
-          <div class="hero-plaque">
-            <span class="hero-tag">經典港式全統 · 四人同枱</span>
-            <h2 class="hero-main-title">香江雀神風雲錄</h2>
-            <p class="hero-desc">三家齊付 · 正宗番數 · 即開即打免安裝</p>
+          <div class="hero-title-wrap">
+            <!-- 標題圖：assets/ui/title-logo.png（由 gemini-art/title-logo.png 複進來）。未到檔就顯示下面嘅文字後備。 -->
+            <img id="hero-title-logo" class="hero-title-logo" src="assets/ui/title-logo.png" alt="放左工，開枱啦！" width="640" height="200">
+            <h2 id="hero-title-fallback" class="hero-title-fallback" hidden>放左工，開枱啦！</h2>
+            <p class="hero-sub">唔好成日坐定定啦，開枱摸兩圈先！</p>
           </div>
         </div>
 
@@ -74,7 +75,7 @@
               <div class="avatar-lg" id="preview-avatar"></div>
               <div class="profile-meta">
                 <strong id="preview-name"></strong>
-                <div class="note">揀選漫畫角色或自訂相片，自動壓縮同步。</div>
+                <div class="note">揀個得意角色，或者上傳自己張相都得。</div>
               </div>
             </div>
 
@@ -122,17 +123,17 @@
             </label>
 
             <div class="lobby-cta-group">
-              <button class="btn-large btn-gold" id="btn-quick" type="button">🀄 單機即打（對三個電腦）</button>
+              <button class="btn-large btn-gold" id="btn-quick" type="button">🀄 一個人都開枱（對三個電腦）</button>
 
-              <div class="divider"><span>連線同班房雀友切磋</span></div>
+              <div class="divider"><span>想同班房一齊打？</span></div>
 
-              <button class="btn-large btn-crimson" id="btn-create" type="button">🏮 建立連線房間</button>
+              <button class="btn-large btn-crimson" id="btn-create" type="button">🏮 開間房等朋友</button>
 
               <div class="join-row">
                 <input id="room-code" type="text" inputmode="numeric" maxlength="6" placeholder="輸入 4–6 位房號">
                 <button class="btn btn-gold" id="btn-join" type="button">加入房間</button>
               </div>
-              <p class="note compact-note">打開即連課堂房間，毋須手動貼金鑰；離線亦隨時可打單機。</p>
+              <p class="note compact-note">想即刻過兩圈就撳上面；想一齊打就開房，等朋友入嚟就得。</p>
             </div>
           </div>
         </div>
@@ -152,7 +153,7 @@
           <div class="waiting-actions">
             <button class="btn" id="btn-leave" type="button">離開廂房</button>
             <button class="btn btn-green" id="btn-ready" type="button">準備開局</button>
-            <button class="btn btn-gold hidden" id="btn-start" type="button">開枱（空位補電腦）</button>
+            <button class="btn btn-gold hidden" id="btn-start" type="button">開枱啦（空位請電腦頂）</button>
           </div>
         </div>
       </div>
@@ -277,7 +278,7 @@
         </div>
       </div>
       <div id="pane-help" class="hidden note">
-        <p>上堂直接撳「建立連線房間」或者「加入房間」就玩得，完全唔使貼網址同金鑰。</p>
+        <p>上堂直接撳「建立連線房間」或者「加入房間」就玩得。</p>
         <p>如果你想自己另外架設一個新 Supabase 專案：</p>
         <p>1. 建立 Supabase 專案。</p>
         <p>2. Authentication → Sign In / Providers → 啟用 Anonymous sign-ins。</p>
