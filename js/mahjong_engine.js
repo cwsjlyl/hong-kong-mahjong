@@ -192,6 +192,119 @@ export function dealHands(wall) {
  */
 export const DEAD_WALL = 14;
 
+export const VARIANT_HK = "hk";
+export const VARIANT_PAOMAZI = "paomazi";
+export const PAOMAZI_BASE = 10;
+
+export function isPaoMaZai(rules = {}) {
+  return rules.variant === VARIANT_PAOMAZI || rules.variant === "跑馬仔" || rules.variant === "mainland";
+}
+
+/** 正規化開局規則。香港麻雀預設不變；跑馬仔強制無花、無番起糊。 */
+export function normalizeRules(rules = {}) {
+  if (isPaoMaZai(rules)) {
+    return {
+      variant: VARIANT_PAOMAZI,
+      minFan: 0,
+      maxFan: 13,
+      includeFlowers: false,
+      winMode: rules.winMode === "selfdraw" ? "selfdraw" : "both",
+      baseScore: Number.isFinite(rules.baseScore) ? rules.baseScore : PAOMAZI_BASE,
+    };
+  }
+  return {
+    variant: VARIANT_HK,
+    minFan: Number.isFinite(rules.minFan) ? rules.minFan : 2,
+    maxFan: Number.isFinite(rules.maxFan) ? rules.maxFan : 8,
+    includeFlowers: !!rules.includeFlowers,
+    winMode: "both",
+    baseScore: SCORE_TUNING.BASE_UNIT,
+  };
+}
+
+/**
+ * 獎馬屬邊家：以莊家為「1」，逆時針下家 2、對家 3、上家 4。
+ * 1、5、9、東、紅中 → 莊；2、6、南、發 → 下家；3、7、西、白 → 對家；4、8、北 → 上家。
+ */
+export function horseOffset(tile) {
+  const code = typeof tile === "string" ? tile : tileCode(tile);
+  if (/^[1-9][wts]$/.test(code)) return (Number(code[0]) - 1) % 4;
+  if (code === "E" || code === "Z") return 0;
+  if (code === "S" || code === "F") return 1;
+  if (code === "W" || code === "B") return 2;
+  if (code === "N") return 3;
+  return null;
+}
+
+export function horseSeat(tile, dealerSeat) {
+  const offset = horseOffset(tile);
+  if (offset == null) return null;
+  return (dealerSeat + offset) % 4;
+}
+
+export function isWinnerHorse(tile, winnerSeat, dealerSeat) {
+  return horseSeat(tile, dealerSeat) === winnerSeat;
+}
+
+/** 食糊後喺牌牆尾翻 1 隻獎馬。牆空就無馬。 */
+export function flipHorseFromWall(state) {
+  if (!state.wall || !state.wall.length) return null;
+  const tile = state.wall[state.wall.length - 1];
+  state.wall = state.wall.slice(0, -1);
+  state.deadReserve = Math.max(0, (state.deadReserve || 0) - 1);
+  return tile;
+}
+
+/** 跑馬仔只認四組順／刻／槓加一對眼，唔認十三幺。 */
+export function checkPaoMaZaiWin(hand, melds = []) {
+  const needed = 14 - 3 * melds.length;
+  if (hand.length !== needed) return false;
+  return decompose(hand).length > 0;
+}
+
+export function paoMaZaiPayUnit(horseHit, baseScore = PAOMAZI_BASE) {
+  const base = Number.isFinite(baseScore) ? baseScore : PAOMAZI_BASE;
+  return horseHit ? base * 2 : base;
+}
+
+/**
+ * 跑馬仔計分。
+ * 不中馬：自摸三家各畀 10（共收 30）；點炮出銃者一家畀 10。
+ * 中馬：每份 20；自摸三家各畀 20（共收 60），點炮出銃者一家畀 20。
+ * 搶槓胡：開槓者包三家（連獎馬），即一份 × 3 由開槓者一人畀。
+ */
+export function calculatePaoMaZaiScore({ horseHit = false, isSelfDraw = false, isRobKong = false, baseScore = PAOMAZI_BASE } = {}) {
+  const unit = paoMaZaiPayUnit(horseHit, baseScore);
+  const shares = (isSelfDraw || isRobKong) ? 3 : 1;
+  return {
+    legal: true,
+    reason: "",
+    horseHit: !!horseHit,
+    unit,
+    shares,
+    winnerGain: unit * shares,
+    baseScore: Number.isFinite(baseScore) ? baseScore : PAOMAZI_BASE,
+  };
+}
+
+export function paoMaZaiDeltas(winnerSeat, unit, { isSelfDraw = false, isRobKong = false, payerSeat = null } = {}) {
+  const deltas = [0, 0, 0, 0];
+  if (isRobKong) {
+    const payer = payerSeat;
+    deltas[winnerSeat] = unit * 3;
+    if (payer != null && payer !== winnerSeat) deltas[payer] = -unit * 3;
+  } else if (isSelfDraw) {
+    for (let seat = 0; seat < 4; seat += 1) {
+      deltas[seat] = seat === winnerSeat ? unit * 3 : -unit;
+    }
+  } else {
+    deltas[winnerSeat] = unit;
+    if (payerSeat != null && payerSeat !== winnerSeat) deltas[payerSeat] = -unit;
+  }
+  return deltas;
+}
+
+
 export function liveCount(wall, deadReserve = DEAD_WALL) {
   return Math.max(0, wall.length - deadReserve);
 }
@@ -724,11 +837,7 @@ function pushLog(state, event) {
  */
 export function createTable(rules, scores = [1000, 1000, 1000, 1000]) {
   return {
-    rules: {
-      minFan: rules.minFan ?? 2,
-      maxFan: rules.maxFan ?? 8,
-      includeFlowers: !!rules.includeFlowers,
-    },
+    rules: normalizeRules(rules),
     dealerSeat: rules.dealerSeat ?? 0,
     roundWind: rules.roundWind || "東",
     roundNumber: rules.roundNumber || 1,
@@ -841,6 +950,19 @@ export function legalSelfActions(state, seat) {
   };
   if (state.phase !== "discard" || state.currentTurn !== seat || state.settlement) return none;
   const hand = state.hands[seat];
+  if (isPaoMaZai(state.rules)) {
+    const win = checkPaoMaZaiWin(hand, state.melds[seat]);
+    return {
+      canWin: win,
+      winBlocked: false,
+      totalFan: 0,
+      patternName: win ? "推倒胡" : "",
+      breakdown: [],
+      concealedKongs: concealedKongOptions(hand),
+      addedKongs: addedKongOptions(hand, state.melds[seat]),
+      canDiscard: true,
+    };
+  }
   const fan = calculateFan(fanContext(state, seat, hand, {
     isSelfDraw: true,
     isKongDraw: state.kongDraw,
@@ -898,10 +1020,17 @@ function buildClaims(state, fromSeat, tile, kind) {
       isLastLiveTile: kind === "discard" && state.drewLastLive && !state.kongDraw,
     }));
     const score = calculateScore(fan.totalFan, false, seat === state.dealerSeat, state.rules);
-    const chiCombos = kind === "discard" && step === 1 ? chiCombinations(hand, tile) : [];
+    const allowChi = !isPaoMaZai(state.rules);
+    const chiCombos = allowChi && kind === "discard" && step === 1 ? chiCombinations(hand, tile) : [];
     const actions = [];
-    if (fan.win && score.legal) actions.push("win");
-    else if (fan.win) actions.push("win-low");
+    if (isPaoMaZai(state.rules)) {
+      const canHu = checkPaoMaZaiWin(trial, state.melds[seat]);
+      const allowDiscardWin = state.rules.winMode !== "selfdraw";
+      if (canHu && (kind === "rob" || allowDiscardWin)) actions.push("win");
+    } else {
+      if (fan.win && score.legal) actions.push("win");
+      else if (fan.win) actions.push("win-low");
+    }
     if (kind === "discard") {
       if (canMingKong(hand, tile)) actions.push("kong");
       if (canPong(hand, tile)) actions.push("pong");
@@ -1025,6 +1154,54 @@ function takeDiscardOffRiver(state) {
   return tile;
 }
 
+function applyKongPayout(state, kind, kongSeat, fromSeat = null) {
+  if (!isPaoMaZai(state.rules)) return null;
+  const base = state.rules.baseScore || PAOMAZI_BASE;
+  const deltas = [0, 0, 0, 0];
+  let note = "";
+  if (kind === "ming") {
+    // 明槓（點槓）：打出者一家即時畀 2 倍底分。
+    const pay = base * 2;
+    if (fromSeat == null || fromSeat === kongSeat) return null;
+    deltas[fromSeat] -= pay;
+    deltas[kongSeat] += pay;
+    note = `明槓：打出者畀 ${pay} 分`;
+  } else if (kind === "added") {
+    // 補槓（加槓）：三家各畀 1 倍底分。
+    const pay = base;
+    for (let seat = 0; seat < 4; seat += 1) {
+      if (seat === kongSeat) continue;
+      deltas[seat] -= pay;
+      deltas[kongSeat] += pay;
+    }
+    note = `補槓：三家各畀 ${pay} 分`;
+  } else if (kind === "concealed") {
+    // 暗槓：三家各畀 2 倍底分。
+    const pay = base * 2;
+    for (let seat = 0; seat < 4; seat += 1) {
+      if (seat === kongSeat) continue;
+      deltas[seat] -= pay;
+      deltas[kongSeat] += pay;
+    }
+    note = `暗槓：三家各畀 ${pay} 分`;
+  } else {
+    return null;
+  }
+  deltas.forEach((delta, seat) => {
+    state.scores[seat] += delta;
+  });
+  state.lastPayout = { kind, kongSeat, fromSeat, deltas: deltas.slice(), note };
+  pushLog(state, {
+    type: "kong_payout",
+    kind,
+    seat: kongSeat,
+    fromSeat,
+    deltas: deltas.slice(),
+    note,
+  });
+  return state.lastPayout;
+}
+
 function applyExposedMeld(state, seat, type, removeCount) {
   const tile = takeDiscardOffRiver(state);
   const taken = [];
@@ -1041,7 +1218,10 @@ function applyExposedMeld(state, seat, type, removeCount) {
 }
 
 function applyMingKong(state, seat) {
-  return applyExposedMeld(state, seat, "kong", 3);
+  const fromSeat = state.pending ? state.pending.fromSeat : null;
+  const result = applyExposedMeld(state, seat, "kong", 3);
+  applyKongPayout(state, "ming", seat, fromSeat);
+  return result;
 }
 
 function applyChi(state, seat, combo) {
@@ -1080,6 +1260,7 @@ export function declareConcealedKong(state, seat, tileCodeWanted) {
   const tiles = sortHand(option.tiles.slice());
   state.melds[seat].push({ type: "kong", tiles, concealed: true, added: false });
   pushLog(state, { type: "concealed_kong", seat, tiles: tiles.map(tileCode) });
+  applyKongPayout(state, "concealed", seat);
   drawTo(state, seat, true);
   return { ok: true };
 }
@@ -1112,6 +1293,7 @@ function finishAddedKong(state) {
   meld.concealed = false;
   pushLog(state, { type: "added_kong", seat: fromSeat, tiles: meld.tiles.map(tileCode) });
   state.pending = null;
+  applyKongPayout(state, "added", fromSeat);
   drawTo(state, fromSeat, true);
   return state;
 }
@@ -1122,8 +1304,98 @@ export function declareSelfWin(state, seat) {
   return applyWin(state, seat, true);
 }
 
+function applyPaoMaZaiWin(state, seat, isSelfDraw, rob) {
+  let winningTile = null;
+  const payerSeat = !isSelfDraw && state.pending ? state.pending.fromSeat : null;
+  if (!isSelfDraw) {
+    winningTile = state.pending.tile;
+    if (rob) {
+      removeById(state.hands[state.pending.fromSeat], winningTile.id);
+    } else {
+      takeDiscardOffRiver(state);
+    }
+    state.hands[seat].push(winningTile);
+  }
+  if (!checkPaoMaZaiWin(state.hands[seat], state.melds[seat])) {
+    return { ok: false, reason: "未食到" };
+  }
+  const horseTile = flipHorseFromWall(state);
+  const horseHit = !!(horseTile && isWinnerHorse(horseTile, seat, state.dealerSeat));
+  const scored = calculatePaoMaZaiScore({
+    horseHit,
+    isSelfDraw,
+    isRobKong: rob,
+    baseScore: state.rules.baseScore,
+  });
+  const deltas = paoMaZaiDeltas(seat, scored.unit, {
+    isSelfDraw,
+    isRobKong: rob,
+    payerSeat,
+  });
+  deltas.forEach((delta, index) => {
+    state.scores[index] += delta;
+  });
+  const horseLabel = horseTile ? tileLabel(horseTile) : "無（牌牆已空）";
+  const breakdown = [
+    { name: "基本分", points: scored.baseScore, note: `底分 ${scored.baseScore} 分` },
+  ];
+  if (horseTile) {
+    breakdown.push({
+      name: horseHit ? "中馬" : "唔中馬",
+      points: horseHit ? scored.baseScore : 0,
+      note: horseHit
+        ? `獎馬 ${horseLabel}，中咗，每份加 ${scored.baseScore} 分`
+        : `獎馬 ${horseLabel}，唔中`,
+    });
+  }
+  if (isSelfDraw) breakdown.push({ name: "自摸", points: 0, note: `三家各畀 ${scored.unit} 分` });
+  else if (rob) breakdown.push({ name: "搶槓胡", points: 0, note: `開槓者包三家，共畀 ${scored.winnerGain} 分` });
+  else breakdown.push({ name: "點炮", points: 0, note: `出銃者畀 ${scored.unit} 分` });
+  state.settlement = {
+    kind: "win",
+    variant: VARIANT_PAOMAZI,
+    winnerSeat: seat,
+    isSelfDraw,
+    isRobKong: rob,
+    patternName: horseHit ? "推倒胡 · 中馬" : "推倒胡 · 唔中馬",
+    breakdown,
+    rawFan: 0,
+    scoredFan: 0,
+    capped: false,
+    payPerPlayer: scored.unit,
+    winnerGain: scored.winnerGain,
+    horseHit,
+    horseTile: horseTile ? tileCode(horseTile) : null,
+    horseLabel,
+    unit: scored.unit,
+    baseScore: scored.baseScore,
+    deltas,
+    scores: state.scores.slice(),
+    hand: state.hands[seat].map(tileCode),
+    melds: state.melds[seat].map((meld) => ({
+      type: meld.type,
+      concealed: meld.concealed,
+      tiles: meld.tiles.map(tileCode),
+    })),
+  };
+  state.phase = "settlement";
+  state.pending = null;
+  state.drawnTileId = null;
+  pushLog(state, {
+    type: isSelfDraw ? "self_draw" : (rob ? "rob_kong_win" : "win"),
+    seat,
+    patternName: state.settlement.patternName,
+    horseHit,
+    horseTile: state.settlement.horseTile,
+    unit: scored.unit,
+    winnerGain: scored.winnerGain,
+  });
+  return { ok: true };
+}
+
 function applyWin(state, seat, isSelfDraw) {
   const rob = !isSelfDraw && state.pending && state.pending.kind === "rob";
+  if (isPaoMaZai(state.rules)) return applyPaoMaZaiWin(state, seat, isSelfDraw, rob);
   let winningTile = null;
   if (!isSelfDraw) {
     winningTile = rob ? state.pending.tile : state.pending.tile;

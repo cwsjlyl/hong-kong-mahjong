@@ -3,9 +3,11 @@ import {
   declareSelfWin, declareConcealedKong, declareAddedKong, resolveClaims,
   openClaims, actionableOpenClaims, claimIsActionable, legalSelfActions,
   prepareNextRound, seatWind, tileCode, tileLabel, sortHand, parseCode,
+  isPaoMaZai, normalizeRules,
 } from "./mahjong_engine.js";
 import { SoundManager } from "./sound.js";
-import { decideClaim, decideSelfTurn, randomNickname, normalizeLevel, AI_LEVELS } from "./ai.js";
+import { decideClaim as decideClaimHk, decideSelfTurn as decideSelfTurnHk, randomNickname, normalizeLevel, AI_LEVELS } from "./ai.js";
+import { decideClaimPao, decideSelfTurnPao } from "./ai_paomazi.js";
 import * as Net from "./supabase_sync.js";
 import {
   AVATARS,
@@ -17,6 +19,21 @@ import {
 } from "./assets.js";
 
 const $ = (id) => document.getElementById(id);
+
+function decideSelfTurn(input) {
+  if (isPaoMaZai((input && input.rules) || (ui.match && ui.match.rules))) {
+    return decideSelfTurnPao(input);
+  }
+  return decideSelfTurnHk(input);
+}
+
+function decideClaim(input) {
+  if (isPaoMaZai((input && input.rules) || (ui.match && ui.match.rules))) {
+    return decideClaimPao(input);
+  }
+  return decideClaimHk(input);
+}
+
 const BUBBLE = { chi: "上！", pong: "碰！", kong: "槓！", win: "食糊！", self: "自摸！" };
 const WINDS = ["東", "南", "西", "北"];
 
@@ -30,6 +47,8 @@ const ui = {
   minFan: 2,
   maxFan: 8,
   includeFlowers: false,
+  variant: "hk",
+  winMode: "both",
   aiLevel: "正常",
   players: [],
   match: null,
@@ -86,10 +105,54 @@ function normalizeStoredAvatar(cachedAvatar) {
 }
 
 function readRules() {
-  ui.minFan = Number($("min-fan").value);
-  ui.maxFan = Number($("max-fan").value);
-  ui.includeFlowers = $("include-flowers").checked;
+  ui.variant = document.querySelector(".variant-btn.selected")?.dataset.variant || ui.variant || "hk";
+  if (ui.variant !== "paomazi") ui.variant = "hk";
+  ui.winMode = document.querySelector(".win-mode-btn.selected")?.dataset.winMode || ui.winMode || "both";
+  if (ui.winMode !== "selfdraw") ui.winMode = "both";
+  if (ui.variant === "paomazi") {
+    ui.minFan = 0;
+    ui.maxFan = 13;
+    ui.includeFlowers = false;
+  } else {
+    ui.minFan = Number($("min-fan").value);
+    ui.maxFan = Number($("max-fan").value);
+    ui.includeFlowers = $("include-flowers").checked;
+  }
   ui.aiLevel = normalizeLevel(document.querySelector(".ai-level-btn.selected")?.dataset.level || ui.aiLevel || "正常");
+}
+
+function paintVariantButtons() {
+  document.querySelectorAll(".variant-btn").forEach((btn) => {
+    btn.classList.toggle("selected", btn.dataset.variant === ui.variant);
+  });
+  document.querySelectorAll(".win-mode-btn").forEach((btn) => {
+    btn.classList.toggle("selected", btn.dataset.winMode === ui.winMode);
+  });
+  const hk = $("hk-rules");
+  const pao = $("paomazi-rules");
+  if (hk) hk.hidden = ui.variant === "paomazi";
+  if (pao) pao.hidden = ui.variant !== "paomazi";
+  const pill = $("rule-pill");
+  if (pill) pill.textContent = ui.variant === "paomazi" ? "跑馬仔 · 底分 10" : "全統計分";
+}
+
+function bindVariantButtons() {
+  document.querySelectorAll(".variant-btn").forEach((btn) => {
+    if (btn.dataset.bound === "1") return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", () => {
+      ui.variant = btn.dataset.variant === "paomazi" ? "paomazi" : "hk";
+      paintVariantButtons();
+    });
+  });
+  document.querySelectorAll(".win-mode-btn").forEach((btn) => {
+    if (btn.dataset.bound === "1") return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", () => {
+      ui.winMode = btn.dataset.winMode === "selfdraw" ? "selfdraw" : "both";
+      paintVariantButtons();
+    });
+  });
 }
 
 function paintAiLevelButtons(scope = document) {
@@ -277,7 +340,12 @@ function renderBoard(view) {
   const dealer = ui.players[view.dealerSeat];
   $("dealer-label").textContent = `莊家 ${dealer ? dealer.name : ""}`;
   $("tiles-label").textContent = `牌牆 ${view.tilesLeft} 隻`;
-  $("rules-label").textContent = `起糊${view.rules.minFan}番 · 封頂${view.rules.maxFan}番`;
+  if (isPaoMaZai(view.rules)) {
+    const mode = view.rules.winMode === "selfdraw" ? "只能自摸" : "點炮／自摸皆可";
+    $("rules-label").textContent = `跑馬仔 · ${mode} · 底分 ${view.rules.baseScore || 10} 分`;
+  } else {
+    $("rules-label").textContent = `起糊${view.rules.minFan}番 · 封頂${view.rules.maxFan}番`;
+  }
   renderDice(view.dice || [1, 1, 1]);
 
   for (let seat = 0; seat < 4; seat += 1) {
@@ -352,6 +420,12 @@ function renderBoard(view) {
   } else if (view.currentTurn === ui.mySeat && view.phase === "discard") hint.textContent = view.selfActions.winBlocked ? `仲未夠番呀（${view.selfActions.totalFan}番）` : "到你出牌啦";
   else if ((view.phase === "claim" || view.phase === "rob") && claimSecondsLeft() != null) hint.textContent = `等緊大家諗清楚，仲有 ${claimSecondsLeft()} 秒`;
   else hint.textContent = "等緊其他人喎";
+  const payout = (view.log || []).slice().reverse().find((ev) => ev.type === "kong_payout");
+  if (payout && payout.note && view.phase !== "settlement") {
+    if (!view.claim && !(view.currentTurn === ui.mySeat && view.phase === "discard")) {
+      hint.textContent = payout.note;
+    }
+  }
 }
 
 function handTile(tile, clickable) {
@@ -979,6 +1053,8 @@ function launchLocal(nextRound) {
   $("net-banner").textContent = "";
   if (!ui.match || !nextRound) {
     ui.match = createTable({
+      variant: ui.variant,
+      winMode: ui.winMode,
       minFan: ui.minFan,
       maxFan: ui.maxFan,
       includeFlowers: ui.includeFlowers,
@@ -1209,7 +1285,10 @@ function onClaim(response) {
 function showSettlement(settlement) {
   if (!settlement) return;
   const draw = settlement.kind === "draw";
-  $("score-title").textContent = draw ? "流局" : (settlement.isSelfDraw ? "自摸" : "食糊");
+  const pao = !!(settlement.variant === "paomazi" || isPaoMaZai(ui.match && ui.match.rules) || ui.variant === "paomazi");
+  $("score-title").textContent = draw
+    ? "流局"
+    : (settlement.isRobKong ? "搶槓胡" : (settlement.isSelfDraw ? "自摸" : "食糊"));
   const seat = draw ? ui.mySeat : settlement.winnerSeat;
   const player = ui.players[seat] || meSeat(seat, true);
   $("score-name").textContent = draw ? "冇人食糊" : player.name;
@@ -1223,20 +1302,45 @@ function showSettlement(settlement) {
     });
     (settlement.hand || []).forEach((code) => hand.appendChild(tileFace(parseCode(code), true, false)));
   }
+  const horseBox = $("score-horse");
+  if (horseBox) {
+    horseBox.replaceChildren();
+    if (!draw && pao) {
+      horseBox.classList.remove("hidden");
+      const lab = document.createElement("span");
+      lab.className = "horse-label";
+      lab.textContent = settlement.horseTile
+        ? (settlement.horseHit ? `獎馬：${settlement.horseLabel}（中馬）` : `獎馬：${settlement.horseLabel}（唔中）`)
+        : "獎馬：牌牆已空";
+      horseBox.appendChild(lab);
+      if (settlement.horseTile) horseBox.appendChild(tileFace(parseCode(settlement.horseTile), true, false));
+    } else {
+      horseBox.classList.add("hidden");
+    }
+  }
   const fans = $("score-fans");
   fans.replaceChildren();
   (settlement.breakdown || []).forEach((item) => {
     const row = document.createElement("div");
     row.className = "fan-row";
     const name = document.createElement("span");
-    name.textContent = item.name;
+    name.textContent = item.name + (item.note && pao ? `（${item.note}）` : "");
     const fan = document.createElement("strong");
-    fan.textContent = `${item.fan}番`;
+    if (pao) {
+      fan.textContent = item.points ? `${item.points} 分` : "";
+    } else {
+      fan.textContent = `${item.fan}番`;
+    }
     row.append(name, fan);
     fans.appendChild(row);
   });
-  let total = draw ? "—" : `${settlement.rawFan}番`;
-  if (!draw && settlement.capped) total += `（封頂按 ${settlement.scoredFan}番計）`;
+  const totalLabel = $("score-total-label");
+  if (totalLabel) totalLabel.textContent = pao ? "今局得分" : "總計番數";
+  let total;
+  if (draw) total = "—";
+  else if (pao) total = `${settlement.isSelfDraw || settlement.isRobKong ? "共收" : "收"} ${settlement.winnerGain} 分`;
+  else total = `${settlement.rawFan}番`;
+  if (!draw && !pao && settlement.capped) total += `（封頂按 ${settlement.scoredFan}番計）`;
   $("score-total").textContent = total;
   const pays = $("score-pays");
   pays.replaceChildren();
@@ -1248,7 +1352,7 @@ function showSettlement(settlement) {
     const delta = settlement.deltas[index] || 0;
     const amount = document.createElement("span");
     amount.className = delta >= 0 ? "up" : "down";
-    amount.textContent = `${delta >= 0 ? "+" : ""}${delta}`;
+    amount.textContent = `${delta >= 0 ? "+" : ""}${delta} 分`;
     row.append(who, amount);
     pays.appendChild(row);
     playerItem.score = settlement.scores[index];
@@ -1260,7 +1364,12 @@ function showSettlement(settlement) {
 
 function renderWaiting() {
   $("wait-code").textContent = ui.roomCode || "單機";
-  $("wait-rules").textContent = `起糊 ${ui.minFan} 番 · 封頂 ${ui.maxFan} 番 · 花牌${ui.includeFlowers ? "開" : "關"} · 全統 · 電腦${ui.aiLevel}`;
+  if (ui.variant === "paomazi") {
+    const mode = ui.winMode === "selfdraw" ? "只能自摸" : "點炮／自摸皆可";
+    $("wait-rules").textContent = `大陸麻雀（跑馬仔）· ${mode} · 獎馬 1 隻 · 底分 10 分 · 電腦${ui.aiLevel}`;
+  } else {
+    $("wait-rules").textContent = `起糊 ${ui.minFan} 番 · 封頂 ${ui.maxFan} 番 · 花牌${ui.includeFlowers ? "開" : "關"} · 全統 · 電腦${ui.aiLevel}`;
+  }
   $("btn-start").classList.toggle("hidden", !ui.isHost);
   const levelBox = $("wait-ai-level");
   if (levelBox) {
@@ -1383,11 +1492,17 @@ async function createOnline() {
     minFan: ui.minFan,
     maxFan: ui.maxFan,
     includeFlowers: ui.includeFlowers,
+    variant: ui.variant,
+    winMode: ui.winMode,
     name: ui.profile.name,
     avatar: ui.profile.avatar,
   });
   if (!result.ok) {
-    window.alert(result.message || "開房唔成，改為自己開枱啦。");
+    if (ui.variant === "paomazi") {
+      window.alert(result.message || "連線跑馬仔要等資料庫更新。而家改為本機開房，一樣可以對電腦或者等朋友稍後再連。");
+    } else {
+      window.alert(result.message || "開房唔成，改為自己開枱啦。");
+    }
     createOffline();
     return;
   }
@@ -1432,6 +1547,8 @@ function applyRoom(view, hostHint) {
   ui.minFan = view.rules.minFan;
   ui.maxFan = view.rules.maxFan;
   ui.includeFlowers = view.rules.includeFlowers;
+  if (view.rules.variant) ui.variant = view.rules.variant === "paomazi" ? "paomazi" : "hk";
+  if (view.rules.winMode) ui.winMode = view.rules.winMode === "selfdraw" ? "selfdraw" : "both";
   if (view.rules.aiLevel || view.aiLevel) ui.aiLevel = normalizeLevel(view.rules.aiLevel || view.aiLevel);
   ui.players = view.players;
   ui.netView = adaptView(view);
@@ -1751,6 +1868,8 @@ async function boot() {
   $("btn-sound-toggle").textContent = SoundManager.enabled ? "音效開" : "音效關";
   bindAiLevelButtons();
   paintAiLevelButtons();
+  bindVariantButtons();
+  paintVariantButtons();
   window.__mjTest = {
     sound: () => ({
       enabled: SoundManager.enabled,
@@ -1767,6 +1886,12 @@ async function boot() {
     setAiLevel(level) {
       ui.aiLevel = normalizeLevel(level);
       paintAiLevelButtons();
+    },
+    variant: () => ({ variant: ui.variant, winMode: ui.winMode }),
+    setVariant(variant, winMode) {
+      ui.variant = variant === "paomazi" ? "paomazi" : "hk";
+      if (winMode) ui.winMode = winMode === "selfdraw" ? "selfdraw" : "both";
+      paintVariantButtons();
     },
   };
   const stored = Net.loadStoredConfig();

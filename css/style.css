@@ -2005,3 +2005,203 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
     height: clamp(62px, 6.4vw, 78px);
   }
 }
+
+
+/* t132：玩法掣（沿用大廳描金風格，CSS 疊字，唔使新圖） */
+.variant-btn,
+.win-mode-btn {
+  min-height: 40px;
+  min-width: 120px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 213, 79, 0.45);
+  background: rgba(20, 10, 6, 0.45);
+  color: #f5e2c8;
+  font-weight: 800;
+  cursor: pointer;
+}
+.variant-btn.selected,
+.win-mode-btn.selected {
+  background: linear-gradient(180deg, #f3d07a, #c9962a);
+  color: #3b2208;
+  border-color: #ffe9a3;
+}
+#lobby-variant { margin: 4px 0 10px; }
+#paomazi-rules { margin-bottom: 6px; }
+#score-horse {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#score-horse .horse-label {
+  font-weight: 800;
+  color: var(--gold-bright);
+}
+
+/* t132：放大枱中間河牌，同埋自己／對家嘅碰、上、花牌。對手牌背保持細啲。 */
+.river-pos .tile.small,
+.melds .tile.small,
+.score-tiles-box .tile.small,
+.claim-hint-tiles .tile {
+  width: 36px;
+  height: 50px;
+  border-radius: 5px;
+}
+.opp .backs .tile.small {
+  width: 22px;
+  height: 30px;
+}
+.center.dice-settled .river-pos.north,
+.center.dice-settled .river-pos.south {
+  max-width: 80%;
+}
+.center.dice-settled .river-pos.west,
+.center.dice-settled .river-pos.east {
+  max-width: 32%;
+  max-height: 90%;
+}
+
+@media (min-width: 901px) and (min-height: 700px) {
+  .river-pos .tile.small,
+  .melds .tile.small,
+  .score-tiles-box .tile.small {
+    width: 38px;
+    height: 53px;
+  }
+  .my-hand .tile {
+    width: clamp(46px, 4.8vw, 58px);
+    height: clamp(64px, 6.7vw, 81px);
+  }
+}
+
+@media (max-width: 900px) {
+  .river-pos .tile.small,
+  .melds .tile.small,
+  .score-tiles-box .tile.small,
+  .claim-hint-tiles .tile {
+    width: 32px;
+    height: 44px;
+  }
+  .opp .backs .tile.small {
+    width: 20px;
+    height: 28px;
+  }
+}
+
+@media (max-width: 640px) {
+  .river-pos .tile.small,
+  .melds .tile.small,
+  .score-tiles-box .tile.small,
+  .claim-hint-tiles .tile {
+    width: 26px;
+    height: 36px;
+  }
+  .opp .backs .tile.small {
+    width: 16px;
+    height: 22px;
+  }
+  .center.dice-settled .river-pos.north,
+  .center.dice-settled .river-pos.south { max-width: 84%; }
+  .center.dice-settled .river-pos.west,
+  .center.dice-settled .river-pos.east { max-width: 34%; max-height: 92%; }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .river-pos .tile.small,
+  .melds .tile.small,
+  .score-tiles-box .tile.small,
+  .claim-hint-tiles .tile {
+    width: 24px;
+    height: 33px;
+  }
+  .opp .backs .tile.small {
+    width: 16px;
+    height: 22px;
+  }
+  .my-hand .tile {
+    width: 32px;
+    height: 44px;
+  }
+}
+
+
+/* t132：1280×800／iPad 橫向要睇到加入房間；直向 iPad 手牌唔好同副露一排擠出畫面 */
+@media (min-width: 901px) and (max-height: 850px) {
+  .hero-title-logo { max-height: 124px; }
+  #lobby-variant { margin: 2px 0 6px; }
+  #lobby-variant .variant-btn,
+  #lobby-win-mode .win-mode-btn { min-height: 34px; padding: 3px 12px; font-size: 14px; }
+  #paomazi-rules .compact-note,
+  #lobby-ai-level .compact-note { display: none; }
+  .lobby-cta-group { gap: 6px; margin-top: 2px; }
+}
+
+@media (max-width: 900px) {
+  .my-hand .tile {
+    width: min(42px, calc((100vw - 200px) / 15));
+    height: min(58px, calc((100vw - 200px) / 15 * 1.4));
+  }
+}
+
+@media (max-width: 900px) and (orientation: portrait) {
+  .south-row {
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-end;
+    gap: 6px;
+  }
+  .my-hand-scroll {
+    width: 100%;
+    justify-content: center;
+  }
+  .my-hand .tile {
+    width: min(44px, calc((100vw - 28px) / 15));
+    height: min(62px, calc((100vw - 28px) / 15 * 1.4));
+  }
+}
+
+/* t132：iPad 橫向要容得下 14 隻手牌＋摸牌＋副露，唔好將摸牌推出畫面 */
+@media (min-width: 901px) and (max-width: 1199px) {
+  .my-hand .tile {
+    width: clamp(40px, 4.2vw, 44px);
+    height: clamp(56px, 5.9vw, 62px);
+  }
+}
+
+/* 矮橫向（手機橫向）保持 32px，避免被闊度 900 規則放大到摸牌出界 */
+@media (max-height: 520px) and (orientation: landscape) {
+  .my-hand .tile {
+    width: 32px;
+    height: 44px;
+  }
+}
+
+/* 窄直向恢復兩行較大隻，避免 (100vw-28px)/15 壓到手牌得 24px */
+@media (max-width: 640px) and (orientation: portrait) {
+  .my-hand-scroll {
+    flex-wrap: wrap;
+    justify-content: center;
+    align-content: flex-end;
+    column-gap: 3px;
+    row-gap: 6px;
+    overflow-x: hidden;
+    width: 100%;
+  }
+  .my-hand {
+    display: contents;
+  }
+  .my-hand.drawn .tile {
+    margin-left: 8px;
+    box-shadow:
+      -3px 0 0 0 rgba(255, 213, 79, 0.55),
+      0 4px 0 #cfc6b2,
+      0 6px 0 var(--tile-back-edge),
+      0 8px 14px rgba(0, 0, 0, 0.55);
+  }
+  .my-hand .tile {
+    width: clamp(36px, 11.5vw, 44px);
+    height: clamp(50px, 16vw, 62px);
+    flex: 0 0 auto;
+  }
+}
