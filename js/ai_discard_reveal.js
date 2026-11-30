@@ -56,7 +56,7 @@ export function cloneDisplayView(view) {
       claim: null,
       selfActions: { canDiscard: false, canWin: false, concealedKongs: [], addedKongs: [] },
       phase: "claim",
-      scores: [1000, 1000, 1000, 1000],
+      scores: [0, 0, 0, 0],
       handCounts: [13, 13, 13, 13],
       myHand: [],
       melds: [[], [], [], []],

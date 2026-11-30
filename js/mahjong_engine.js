@@ -197,6 +197,7 @@ export const VARIANT_PAOMAZI = "paomazi";
 export const PAOMAZI_BASE = 10;
 
 export function isPaoMaZai(rules = {}) {
+  if (!rules) return false;
   return rules.variant === VARIANT_PAOMAZI || rules.variant === "跑馬仔" || rules.variant === "mainland";
 }
 
@@ -835,7 +836,7 @@ function pushLog(state, event) {
  * 開新一局。牌牆同四家手牌只留喺本地狀態；
  * 畫面要經 viewFor() 攞資料，先保證其他三家手牌唔會畫出牌面。
  */
-export const STARTING_SCORE = 1000;
+export const STARTING_SCORE = 0;
 export function startingScores() {
   return [STARTING_SCORE, STARTING_SCORE, STARTING_SCORE, STARTING_SCORE];
 }
