@@ -1429,6 +1429,14 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   box-shadow: none;
   margin: 0;
 }
+/* t155：電腦出牌等候時加強黃框，令玩家睇清楚打咗咩牌。唔改尺寸，避免遮住牌河。 */
+.latest-discard-wrap.is-ai-reveal .latest-discard-frame {
+  animation: ai-discard-reveal-pulse 0.7s ease-in-out infinite;
+}
+@keyframes ai-discard-reveal-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px #fff59d, 0 0 10px rgba(255, 193, 7, 0.85); }
+  50% { box-shadow: 0 0 0 2px #fffde7, 0 0 16px rgba(255, 213, 79, 1); }
+}
 .draw-banner {
   font-family: var(--font-serif);
   font-size: 28px;

@@ -7,6 +7,10 @@ import {
   inventoryViolations, handFingerprint,
 } from "./mahjong_engine.js";
 import { describeOnlineViewTransition, findDroppedHumans, shouldNotifyLeaveAfterDisconnect, disconnectLeaveMessage, HUMAN_DISCONNECT_SEC, PRESENCE_HEARTBEAT_MS } from "./online_round.js";
+import {
+  AI_DISCARD_REVEAL_MS, isAiSeat, lastDiscardCode, lastDiscardIsAi,
+  planAiDiscardReveals,
+} from "./ai_discard_reveal.js";
 import { SoundManager } from "./sound.js";
 import { decideClaim as decideClaimHk, decideSelfTurn as decideSelfTurnHk, randomNickname, normalizeLevel, AI_LEVELS } from "./ai.js";
 import { decideClaimPao, decideSelfTurnPao } from "./ai_paomazi.js";
@@ -70,6 +74,11 @@ const ui = {
   claimAiSeats: new Set(),
   humanClaimWasShown: false,
   aiDiscardVisibleUntil: 0,
+  aiDiscardRevealMs: AI_DISCARD_REVEAL_MS,
+  aiRevealTimer: 0,
+  aiRevealQueue: [],
+  aiRevealActive: false,
+  displayView: null,
   diceVisible: false,
   diceHideTimer: 0,
   drawBannerVisible: false,
@@ -261,10 +270,120 @@ function visualOf(seat) {
 }
 
 function currentView() {
-  if (ui.mode === "online") return ui.netView;
+  if (ui.mode === "online") return ui.displayView || ui.netView;
   if (!ui.match) return null;
   return viewFor(ui.match, ui.mySeat);
 }
+
+function aiDiscardRevealMs() {
+  return Number.isFinite(ui.aiDiscardRevealMs) ? Math.max(0, ui.aiDiscardRevealMs) : AI_DISCARD_REVEAL_MS;
+}
+
+function isAiDiscardRevealPending() {
+  if (ui.aiRevealActive) return true;
+  return !!(ui.aiDiscardVisibleUntil && Date.now() < ui.aiDiscardVisibleUntil);
+}
+
+function clearAiRevealTimer() {
+  if (ui.aiRevealTimer) {
+    clearTimeout(ui.aiRevealTimer);
+    ui.aiRevealTimer = 0;
+  }
+}
+
+function cancelAiReveal() {
+  clearAiRevealTimer();
+  ui.aiRevealQueue = [];
+  ui.aiRevealActive = false;
+  ui.displayView = null;
+  ui.aiDiscardVisibleUntil = 0;
+}
+
+function afterAiDiscardReveal(fn) {
+  const wait = Math.max(0, (ui.aiDiscardVisibleUntil || 0) - Date.now());
+  const gen = ui.generation;
+  if (wait <= 0) {
+    ui.aiRevealActive = false;
+    ui.aiDiscardVisibleUntil = 0;
+    fn();
+    return;
+  }
+  clearAiRevealTimer();
+  ui.aiRevealActive = true;
+  ui.aiRevealTimer = setTimeout(() => {
+    if (ui.generation !== gen) return;
+    ui.aiRevealActive = false;
+    ui.aiDiscardVisibleUntil = 0;
+    fn();
+  }, wait);
+}
+
+function finishOnlineAiReveal() {
+  clearAiRevealTimer();
+  ui.aiRevealQueue = [];
+  ui.aiRevealActive = false;
+  ui.displayView = null;
+  ui.aiDiscardVisibleUntil = 0;
+  if (ui.mode !== "online") return;
+  if (ui.netView) renderBoard(ui.netView);
+  showOnlineSettlementSafely(ui.netView);
+  syncDisconnectNotice(ui.netView);
+  if (ui.netView && ui.netView.claim) startClaimWindow(ui.netView);
+  else if (ui.netView && ui.netView.phase !== "claim" && ui.netView.phase !== "rob") clearClaimWindow();
+  if (ui.pendingOnlineRefresh) {
+    ui.pendingOnlineRefresh = false;
+    refreshOnline();
+  }
+}
+
+function runNextOnlineAiReveal() {
+  const step = (ui.aiRevealQueue || []).shift();
+  if (!step) {
+    finishOnlineAiReveal();
+    return;
+  }
+  ui.aiRevealActive = true;
+  ui.displayView = step.view || null;
+  const wait = Number.isFinite(step.waitMs) ? Math.max(0, step.waitMs) : aiDiscardRevealMs();
+  ui.aiDiscardVisibleUntil = Date.now() + wait;
+  if (step.view) renderBoard(step.view);
+  if (step.event) playNetEvent(step.event);
+  const gen = ui.generation;
+  clearAiRevealTimer();
+  ui.aiRevealTimer = setTimeout(() => {
+    if (ui.generation !== gen) return;
+    runNextOnlineAiReveal();
+  }, wait);
+}
+
+function beginOnlineViewPresentation(previousView, events, transition) {
+  const trans = transition || {};
+  const isFirstPaint = !previousView || !!trans.enterNextHand || !!trans.eventSeqReset;
+  const plan = planAiDiscardReveals({
+    previousView,
+    nextView: ui.netView,
+    events: events || [],
+    players: ui.players,
+    revealMs: aiDiscardRevealMs(),
+    isFirstPaint,
+  });
+  (events || []).forEach((event) => {
+    if (!event) return;
+    if (event.type === "discard" && isAiSeat(ui.players, event.seat)) return;
+    playNetEvent(event);
+  });
+  cancelAiReveal();
+  if (!plan.steps.length) {
+    if (ui.netView) renderBoard(ui.netView);
+    if (ui.netView && ui.netView.claim) startClaimWindow(ui.netView);
+    else if (ui.netView && ui.netView.phase !== "claim" && ui.netView.phase !== "rob") clearClaimWindow();
+    return false;
+  }
+  ui.aiRevealQueue = plan.steps.slice();
+  runNextOnlineAiReveal();
+  return true;
+}
+
 
 /**
  * 使用 assets/tiles/*.png 渲染真實麻雀牌面或牌背（絕不使用純文字代替牌面）
@@ -358,6 +477,9 @@ function renderLatestDiscard(view) {
   const hide = !view || !view.lastDiscard || !view.lastDiscard.tile || ui.drawBannerVisible;
   if (hide) {
     wrap.hidden = true;
+    wrap.classList.remove("is-ai-reveal");
+    delete wrap.dataset.tile;
+    delete wrap.dataset.aiReveal;
     box.replaceChildren();
     return;
   }
@@ -367,6 +489,12 @@ function renderLatestDiscard(view) {
   const node = tileFace(typeof tile === "string" ? parseCode(tile, 1) : tile, true, false);
   node.classList.add("latest-discard-face");
   box.appendChild(node);
+  const code = lastDiscardCode(view);
+  if (code) wrap.dataset.tile = code;
+  else delete wrap.dataset.tile;
+  const aiReveal = isAiDiscardRevealPending() && lastDiscardIsAi(view, ui.players);
+  wrap.classList.toggle("is-ai-reveal", aiReveal);
+  wrap.dataset.aiReveal = aiReveal ? "1" : "0";
 }
 
 function openHandsFromView(view) {
@@ -600,7 +728,8 @@ function renderBoard(view) {
     } else {
       hint.textContent = secs != null ? `有得食牌呀！快啲諗，仲有 ${secs} 秒` : "有得食牌呀！快啲諗清楚";
     }
-  } else if (view.currentTurn === ui.mySeat && view.phase === "discard") hint.textContent = view.selfActions.winBlocked ? `仲未夠番呀（${view.selfActions.totalFan}番）` : "到你出牌啦";
+  } else if (isAiDiscardRevealPending() && lastDiscardIsAi(view, ui.players)) hint.textContent = "電腦出牌，睇清楚黃框";
+  else if (view.currentTurn === ui.mySeat && view.phase === "discard") hint.textContent = view.selfActions.winBlocked ? `仲未夠番呀（${view.selfActions.totalFan}番）` : "到你出牌啦";
   else if ((view.phase === "claim" || view.phase === "rob") && claimSecondsLeft() != null) hint.textContent = `等緊大家諗清楚，仲有 ${claimSecondsLeft()} 秒`;
   else hint.textContent = "等緊其他人喎";
   const payout = (view.log || []).slice().reverse().find((ev) => ev.type === "kong_payout");
@@ -690,16 +819,21 @@ function renderActions(view) {
   panel.replaceChildren();
   if (ui.dealing || !view) return;
   if (view.claim && claimIsActionable(view.claim)) {
-    startClaimWindow(view);
+    const revealing = isAiDiscardRevealPending();
+    if (!revealing) startClaimWindow(view);
     const claim = view.claim;
     const windowBox = document.createElement("div");
     windowBox.className = "claim-window";
     const timer = document.createElement("div");
     timer.id = "claim-timer";
     timer.className = "claim-timer";
-    const secs = claimSecondsLeft();
-    timer.innerHTML = `仲有 <strong>${secs == null ? "—" : secs}</strong> 秒諗清楚`;
-    if (secs != null && secs <= 2) timer.classList.add("is-low");
+    if (revealing) {
+      timer.textContent = "先睇清楚電腦出牌";
+    } else {
+      const secs = claimSecondsLeft();
+      timer.innerHTML = `仲有 <strong>${secs == null ? "—" : secs}</strong> 秒諗清楚`;
+      if (secs != null && secs <= 2) timer.classList.add("is-low");
+    }
     windowBox.appendChild(timer);
     windowBox.appendChild(renderClaimHints(claim));
     const buttons = document.createElement("div");
@@ -795,7 +929,6 @@ function later(fn, ms) {
 
 const CLAIM_WAIT_MS = 6000;
 const CLAIM_THINK_MS = 5000;
-const AI_DISCARD_VISIBLE_MS = 2200;
 const AI_ANNOUNCE_MS = 2000;
 const AI_THINK_MS = 680;
 
@@ -1230,7 +1363,7 @@ function launchLocal(nextRound) {
   ui.diceVisible = false;
   clearClaimWindow();
   resetDrawBannerState();
-  ui.aiDiscardVisibleUntil = 0;
+  cancelAiReveal();
   ui._demoForceClaim = null;
   closeModal("modal-score");
   $("net-banner").classList.remove("show");
@@ -1313,24 +1446,46 @@ function afterAiMove() {
     return;
   }
   if (match.phase === "claim" || match.phase === "rob") {
-    if (!ui.aiDiscardVisibleUntil) ui.aiDiscardVisibleUntil = Date.now() + AI_DISCARD_VISIBLE_MS;
+    if (!ui.aiDiscardVisibleUntil) ui.aiDiscardVisibleUntil = Date.now() + aiDiscardRevealMs();
     if (humanStillDeciding(match)) {
-      // 有人類考慮窗：6 秒已經夠睇牌，唔好再加 2 秒。
-      ui.aiDiscardVisibleUntil = 0;
-      pump();
+      // 電腦出牌：黃框先等 2 秒，食牌倒數之後先開始；期間已經可以撳食牌。
+      renderBoard(viewFor(match, ui.mySeat));
+      scheduleAiClaims();
+      afterAiDiscardReveal(() => {
+        if (!ui.match || (ui.match.phase !== "claim" && ui.match.phase !== "rob")) return;
+        const next = viewFor(ui.match, ui.mySeat);
+        startClaimWindow(next);
+        renderBoard(next);
+        scheduleAiClaims();
+        tryResolveClaimWindow();
+      });
       return;
     }
     scheduleAiClaims();
     tryResolveClaimWindow();
     return;
   }
-  // 電腦剛碰／上／開槓／打出無人食嘅牌：停 2 秒等玩家睇清楚。
-  later(() => pump(), AI_ANNOUNCE_MS);
+  // 電腦剛碰／上／開槓／打出無人食嘅牌：停等玩家睇清楚。出牌用黃框等候，其他宣布用 2 秒。
+  const wait = ui.aiDiscardVisibleUntil
+    ? Math.max(0, ui.aiDiscardVisibleUntil - Date.now())
+    : AI_ANNOUNCE_MS;
+  later(() => {
+    ui.aiRevealActive = false;
+    ui.aiDiscardVisibleUntil = 0;
+    pump();
+  }, wait);
 }
+
 
 function pump() {
   if (ui.mode !== "offline" || !ui.match) return;
   const match = ui.match;
+  if (match.phase === "claim" || match.phase === "rob") {
+    const fromSeat = match.pending && match.pending.fromSeat;
+    if (fromSeat != null && isAiSeat(ui.players, fromSeat) && !ui.aiDiscardVisibleUntil) {
+      ui.aiDiscardVisibleUntil = Date.now() + aiDiscardRevealMs();
+    }
+  }
   renderBoard(viewFor(match, ui.mySeat));
   if (match.phase === "settlement") {
     presentSettlement(match.settlement);
@@ -1342,20 +1497,23 @@ function pump() {
     return;
   }
   if (match.phase === "claim" || match.phase === "rob") {
-    const fromSeat = match.pending && match.pending.fromSeat;
-    if (fromSeat != null && ui.players[fromSeat] && ui.players[fromSeat].isAi && !ui.aiDiscardVisibleUntil) {
-      ui.aiDiscardVisibleUntil = Date.now() + AI_DISCARD_VISIBLE_MS;
-    }
     const pending = openClaims(match);
     if (!pending.length) {
       settleClaimsIfReady();
       return;
     }
-    const view = viewFor(match, ui.mySeat);
     if (humanStillDeciding(match)) {
-      // 有人類考慮窗：6 秒已經夠睇牌，唔好再加 2 秒。
-      ui.aiDiscardVisibleUntil = 0;
-      startClaimWindow(view);
+      // 電腦出牌：黃框先等 2 秒，食牌倒數之後先開始。
+      scheduleAiClaims();
+      afterAiDiscardReveal(() => {
+        if (!ui.match || (ui.match.phase !== "claim" && ui.match.phase !== "rob")) return;
+        const next = viewFor(ui.match, ui.mySeat);
+        startClaimWindow(next);
+        renderBoard(next);
+        scheduleAiClaims();
+        tryResolveClaimWindow();
+      });
+      return;
     }
     scheduleAiClaims();
     tryResolveClaimWindow();
@@ -1393,7 +1551,7 @@ function playAiSelf(seat) {
   if (!fromHand) return;
   discardById(match, seat, fromHand.id, { defer: true });
   SoundManager.playTileHit();
-  if (!ui.aiDiscardVisibleUntil) ui.aiDiscardVisibleUntil = Date.now() + AI_DISCARD_VISIBLE_MS;
+  if (!ui.aiDiscardVisibleUntil) ui.aiDiscardVisibleUntil = Date.now() + aiDiscardRevealMs();
 }
 
 function onDiscard(tile) {
@@ -1821,6 +1979,7 @@ function leaveOnlineRoomToLobby() {
   Net.resetRoomReconnect();
   clearClaimWindow();
   resetDrawBannerState();
+  cancelAiReveal();
   const roomId = ui.mode === "online" ? ui.roomId : null;
   if (roomId) {
     ui.mode = "offline";
@@ -1922,7 +2081,7 @@ function attachOnlineReconnect() {
 
 async function refreshOnline() {
   if (ui.mode !== "online" || !ui.roomId) return;
-  if (ui.busy) {
+  if (ui.busy || ui.aiRevealActive) {
     ui.pendingOnlineRefresh = true;
     return;
   }
@@ -1960,22 +2119,17 @@ async function refreshOnline() {
     const events = transition.eventSeqReset || transition.enterNextHand
       ? rawEvents
       : rawEvents.filter((event) => event.seq > previous);
-    try {
-      if (transition.playDice || (events.some((event) => event.type === "dice") && (previous === 0 || transition.enterNextHand))) {
-        renderBoard(ui.netView);
-        animateDice(ui.netView.dice, () => renderBoard(ui.netView));
-      } else {
-        renderBoard(ui.netView);
-      }
-      events.forEach((event, index) => {
-        setTimeout(() => playNetEvent(event), index * 280);
-      });
-    } finally {
-      showOnlineSettlementSafely(ui.netView);
+    const present = () => {
+      const revealing = beginOnlineViewPresentation(previousView, events, transition);
+      if (!revealing) showOnlineSettlementSafely(ui.netView);
       syncDisconnectNotice(ui.netView);
+    };
+    if (transition.playDice || (events.some((event) => event.type === "dice") && (previous === 0 || transition.enterNextHand))) {
+      renderBoard(ui.netView);
+      animateDice(ui.netView.dice, present);
+    } else {
+      present();
     }
-    if (ui.netView.claim) startClaimWindow(ui.netView);
-    else if (ui.netView.phase !== "claim" && ui.netView.phase !== "rob") clearClaimWindow();
   } else {
     closeModal("modal-score");
     show("screen-waiting");
@@ -2007,22 +2161,19 @@ async function onlineAction(fn) {
       else window.alert(result.message || "呢吓唔得喎，再試過啦。");
       return;
     }
-    const transition = describeOnlineViewTransition(ui.netView, result.view);
+    const previousView = ui.netView;
+    const transition = describeOnlineViewTransition(previousView, result.view);
     applyRoom(result.view, ui.isHost);
     if (transition.closeSettlement || transition.enterNextHand) {
       closeModal("modal-score");
       resetDrawBannerState();
     }
-    try {
-      renderBoard(ui.netView);
-      (result.events || []).forEach((event) => playNetEvent(event));
-    } finally {
-      showOnlineSettlementSafely(ui.netView);
-      syncDisconnectNotice(ui.netView);
-    }
+    const revealing = beginOnlineViewPresentation(previousView, result.events || [], transition);
+    if (!revealing) showOnlineSettlementSafely(ui.netView);
+    syncDisconnectNotice(ui.netView);
   } finally {
     ui.busy = false;
-    if (ui.pendingOnlineRefresh) {
+    if (ui.pendingOnlineRefresh && !ui.aiRevealActive) {
       ui.pendingOnlineRefresh = false;
       refreshOnline();
     }
@@ -2215,6 +2366,43 @@ async function boot() {
       paintVariantButtons();
     },
     view: () => currentView(),
+    setAiDiscardRevealMs(ms) { ui.aiDiscardRevealMs = Math.max(0, Number(ms) || 0); },
+    aiDiscardTiming() {
+      const view = currentView();
+      return {
+        revealMs: ui.aiDiscardRevealMs,
+        defaultRevealMs: AI_DISCARD_REVEAL_MS,
+        visibleUntil: ui.aiDiscardVisibleUntil,
+        remainingMs: Math.max(0, (ui.aiDiscardVisibleUntil || 0) - Date.now()),
+        queueLength: (ui.aiRevealQueue || []).length,
+        active: !!ui.aiRevealActive,
+        tile: lastDiscardCode(view),
+        seat: view && view.lastDiscard ? view.lastDiscard.seat : null,
+        hint: ($("hint") && $("hint").textContent) || "",
+      };
+    },
+    simulateOnlineViews(previous, next, events) {
+      ui.mode = "online";
+      ui.roomId = ui.roomId || "t155-demo";
+      ui.mySeat = (next && next.mySeat != null) ? next.mySeat : 0;
+      ui.isHost = true;
+      cancelAiReveal();
+      if (previous && previous.players) ui.players = previous.players;
+      else if (next && next.players) ui.players = next.players;
+      ui.netView = previous ? adaptView(previous) : null;
+      show("screen-game");
+      $("screen-game").classList.remove("is-dealing");
+      ui.dealing = false;
+      setDiceShown(false);
+      if (ui.netView) renderBoard(ui.netView);
+      const prevAdapted = ui.netView;
+      applyRoom(next, true);
+      beginOnlineViewPresentation(prevAdapted, events || (next && next.recentEvents) || [], {
+        enterNextHand: !previous,
+      });
+      return window.__mjTest.aiDiscardTiming();
+    },
+    planAiDiscardReveals,
     scores: () => (currentView() && currentView().scores) || (ui.match && ui.match.scores) || [],
     playersScores: () => (ui.players || []).map((player) => player.score),
     launchLocal: (nextRound) => launchLocal(!!nextRound),
