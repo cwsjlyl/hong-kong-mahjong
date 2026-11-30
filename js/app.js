@@ -6,7 +6,7 @@ import {
   isPaoMaZai, normalizeRules, startingScores, declareDraw, tileInventory,
   inventoryViolations, handFingerprint,
 } from "./mahjong_engine.js";
-import { describeOnlineViewTransition } from "./online_round.js";
+import { describeOnlineViewTransition, findDroppedHumans, shouldNotifyLeaveAfterDisconnect, disconnectLeaveMessage, HUMAN_DISCONNECT_SEC, PRESENCE_HEARTBEAT_MS } from "./online_round.js";
 import { SoundManager } from "./sound.js";
 import { decideClaim as decideClaimHk, decideSelfTurn as decideSelfTurnHk, randomNickname, normalizeLevel, AI_LEVELS } from "./ai.js";
 import { decideClaimPao, decideSelfTurnPao } from "./ai_paomazi.js";
@@ -463,6 +463,16 @@ function startDrawReveal(settlement) {
 function presentSettlement(settlement) {
   if (!settlement) return;
   if (settlement.kind === "draw" && !ui.drawBannerDone) {
+    // 已經喺開牌或「流局」橫額途中，就唔好重開倒數（避免連線 refresh 打斷）。
+    // 測試若把等候改成 0，就要即刻揭開，唔好卡住。
+    if (ui.drawRevealVisible) {
+      if (Number.isFinite(ui.drawRevealMs) && ui.drawRevealMs === 0) startDrawReveal(settlement);
+      return;
+    }
+    if (ui.drawBannerVisible) {
+      if (Number.isFinite(ui.drawBannerMs) && ui.drawBannerMs === 0) startDrawBanner(settlement);
+      return;
+    }
     if (!ui.drawRevealDone) {
       startDrawReveal(settlement);
       return;
@@ -471,6 +481,25 @@ function presentSettlement(settlement) {
     return;
   }
   showSettlement(settlement);
+}
+
+/** 連線局入結算時一定要出畫面；renderBoard／播報出錯都唔可以吞掉結算窗。 */
+function showOnlineSettlementSafely(view) {
+  if (!view || view.phase !== "settlement") return;
+  try {
+    presentSettlement(view.settlement);
+  } catch (err) {
+    try {
+      const settlement = view.settlement || {};
+      if ($("score-title")) {
+        $("score-title").textContent = settlement.kind === "draw"
+          ? "流局"
+          : (settlement.isRobKong ? "搶槓胡" : (settlement.isSelfDraw ? "自摸" : "食糊"));
+      }
+      if ($("score-name")) $("score-name").textContent = "計分結果已出，請睇分數或離開房間";
+      openModal("modal-score");
+    } catch (err2) { /* 至少保留離開掣 */ }
+  }
 }
 
 function renderBoard(view) {
@@ -1458,10 +1487,22 @@ function showSettlement(settlement) {
   const hand = $("score-hand");
   hand.replaceChildren();
   if (!draw) {
+    const toTile = (code) => {
+      if (!code) return null;
+      if (typeof code === "object") return code;
+      try { return parseCode(code); } catch (err) { return null; }
+    };
     (settlement.melds || []).forEach((meld) => {
-      meld.tiles.forEach((code) => hand.appendChild(tileFace(parseCode(code), true, false)));
+      const tiles = meld && Array.isArray(meld.tiles) ? meld.tiles : [];
+      tiles.forEach((code) => {
+        const tile = toTile(code);
+        if (tile) hand.appendChild(tileFace(tile, true, false));
+      });
     });
-    (settlement.hand || []).forEach((code) => hand.appendChild(tileFace(parseCode(code), true, false)));
+    (settlement.hand || []).forEach((code) => {
+      const tile = toTile(code);
+      if (tile) hand.appendChild(tileFace(tile, true, false));
+    });
   }
   const horseBox = $("score-horse");
   if (horseBox) {
@@ -1510,13 +1551,13 @@ function showSettlement(settlement) {
     row.className = "pay-row";
     const who = document.createElement("span");
     who.textContent = playerItem.name;
-    const delta = settlement.deltas[index] || 0;
+    const delta = (settlement.deltas && settlement.deltas[index]) || 0;
     const amount = document.createElement("span");
     amount.className = delta >= 0 ? "up" : "down";
     amount.textContent = `${delta >= 0 ? "+" : ""}${delta} 分`;
     row.append(who, amount);
     pays.appendChild(row);
-    playerItem.score = settlement.scores[index];
+    if (settlement.scores && settlement.scores[index] != null) playerItem.score = settlement.scores[index];
   });
   $("btn-next").textContent = ui.mode === "online" && !ui.isHost ? "等待房主開下一局" : "下一局";
   $("btn-next").disabled = ui.mode === "online" && !ui.isHost;
@@ -1761,6 +1802,89 @@ function adaptView(view) {
   };
 }
 
+function clearDisconnectAutoLeave() {
+  if (ui.disconnectLeaveTimer) {
+    clearInterval(ui.disconnectLeaveTimer);
+    ui.disconnectLeaveTimer = 0;
+  }
+}
+
+function leaveOnlineRoomToLobby() {
+  ui.generation += 1;
+  clearTimeout(ui.timer);
+  clearTimeout(ui.diceHideTimer);
+  ui.diceVisible = false;
+  ui.localDisconnectNotice = false;
+  clearDisconnectAutoLeave();
+  closeModal("modal-disconnect");
+  closeModal("modal-score");
+  Net.resetRoomReconnect();
+  clearClaimWindow();
+  resetDrawBannerState();
+  const roomId = ui.mode === "online" ? ui.roomId : null;
+  if (roomId) {
+    ui.mode = "offline";
+    ui.roomId = null;
+    $("net-banner").classList.remove("show");
+    $("net-banner").textContent = "";
+    Net.unsubscribe().catch(() => {});
+    Net.leaveRoom(roomId).catch(() => {});
+  }
+  ui.match = null;
+  ui.netView = null;
+  show("screen-lobby");
+}
+
+function showDisconnectLeaveModal(dropped, options = {}) {
+  const message = disconnectLeaveMessage(dropped, options);
+  const title = $("disconnect-title");
+  const body = $("disconnect-message");
+  const btn = $("btn-disconnect-leave");
+  if (title) title.textContent = "有同學斷線了";
+  if (body) body.textContent = message;
+  if (btn) btn.textContent = "離開房間";
+  openModal("modal-disconnect");
+  if (options.autoLeave === false) return;
+  if (ui.disconnectLeaveTimer) return;
+  let remain = 8;
+  const tick = () => {
+    if (ui.mode !== "online") {
+      clearDisconnectAutoLeave();
+      return;
+    }
+    if (btn) btn.textContent = remain > 0 ? `離開房間（${remain}）` : "離開房間";
+    if (remain <= 0) {
+      clearDisconnectAutoLeave();
+      leaveOnlineRoomToLobby();
+      return;
+    }
+    remain -= 1;
+  };
+  if (btn) btn.textContent = `離開房間（${remain}）`;
+  ui.disconnectLeaveTimer = setInterval(tick, 1000);
+}
+
+function syncDisconnectNotice(view) {
+  if (ui.mode !== "online") return;
+  const dropped = shouldNotifyLeaveAfterDisconnect(view) ? findDroppedHumans(view) : [];
+  if (dropped.length) {
+    if (!ui.disconnectLeaveTimer && !($("modal-disconnect") && $("modal-disconnect").classList.contains("active"))) {
+      showDisconnectLeaveModal(dropped);
+    } else if ($("disconnect-message")) {
+      $("disconnect-message").textContent = disconnectLeaveMessage(dropped);
+    }
+    return;
+  }
+  if (ui.localDisconnectNotice) {
+    if (!($("modal-disconnect") && $("modal-disconnect").classList.contains("active"))) {
+      showDisconnectLeaveModal([], { seconds: HUMAN_DISCONNECT_SEC });
+    }
+    return;
+  }
+  closeModal("modal-disconnect");
+  clearDisconnectAutoLeave();
+}
+
 function attachOnlineReconnect() {
   Net.unsubscribe().catch(() => {});
   const roomId = ui.roomId;
@@ -1779,13 +1903,18 @@ function attachOnlineReconnect() {
     },
     onFormalDisconnect: () => {
       if (ui.mode !== "online" || ui.roomId !== roomId) return;
-      $("net-banner").textContent = "斷咗線，請檢查網絡。可以撳離開，或等網絡返嚟再試。";
+      $("net-banner").textContent = "你已經斷線超過 10 秒，未能接通。請離開房間；其他同學會一齊收到通知。";
       $("net-banner").classList.add("show");
+      ui.localDisconnectNotice = true;
+      showDisconnectLeaveModal([], { seconds: HUMAN_DISCONNECT_SEC });
     },
     onRecovered: () => {
       if (ui.mode !== "online" || ui.roomId !== roomId) return;
       $("net-banner").classList.remove("show");
       $("net-banner").textContent = "";
+      ui.localDisconnectNotice = false;
+      closeModal("modal-disconnect");
+      clearDisconnectAutoLeave();
     },
   });
   Net.subscribe(roomId, () => refreshOnline());
@@ -1803,8 +1932,10 @@ async function refreshOnline() {
   if (!result.ok) {
     const state = Net.noteRoomLinkFail();
     if (state && state.formal) {
-      $("net-banner").textContent = "斷咗線，請檢查網絡。可以撳離開，或等網絡返嚟再試。";
+      $("net-banner").textContent = "你已經斷線超過 10 秒，未能接通。請離開房間；其他同學會一齊收到通知。";
       $("net-banner").classList.add("show");
+      ui.localDisconnectNotice = true;
+      showDisconnectLeaveModal([], { seconds: HUMAN_DISCONNECT_SEC });
     } else if (!state || !state.retrying) {
       $("net-banner").textContent = "線唔穩，再試緊接通…";
       $("net-banner").classList.add("show");
@@ -1814,6 +1945,7 @@ async function refreshOnline() {
   }
   Net.noteRoomLinkOk();
   $("net-banner").classList.remove("show");
+  ui.localDisconnectNotice = false;
   const previousView = ui.netView;
   const previous = previousView ? previousView.eventSeq : 0;
   const transition = describeOnlineViewTransition(previousView, result.view);
@@ -1828,16 +1960,20 @@ async function refreshOnline() {
     const events = transition.eventSeqReset || transition.enterNextHand
       ? rawEvents
       : rawEvents.filter((event) => event.seq > previous);
-    if (transition.playDice || (events.some((event) => event.type === "dice") && (previous === 0 || transition.enterNextHand))) {
-      renderBoard(ui.netView);
-      animateDice(ui.netView.dice, () => renderBoard(ui.netView));
-    } else {
-      renderBoard(ui.netView);
+    try {
+      if (transition.playDice || (events.some((event) => event.type === "dice") && (previous === 0 || transition.enterNextHand))) {
+        renderBoard(ui.netView);
+        animateDice(ui.netView.dice, () => renderBoard(ui.netView));
+      } else {
+        renderBoard(ui.netView);
+      }
+      events.forEach((event, index) => {
+        setTimeout(() => playNetEvent(event), index * 280);
+      });
+    } finally {
+      showOnlineSettlementSafely(ui.netView);
+      syncDisconnectNotice(ui.netView);
     }
-    events.forEach((event, index) => {
-      setTimeout(() => playNetEvent(event), index * 280);
-    });
-    if (ui.netView.settlement && ui.netView.phase === "settlement") presentSettlement(ui.netView.settlement);
     if (ui.netView.claim) startClaimWindow(ui.netView);
     else if (ui.netView.phase !== "claim" && ui.netView.phase !== "rob") clearClaimWindow();
   } else {
@@ -1877,9 +2013,13 @@ async function onlineAction(fn) {
       closeModal("modal-score");
       resetDrawBannerState();
     }
-    renderBoard(ui.netView);
-    (result.events || []).forEach((event) => playNetEvent(event));
-    if (ui.netView.phase === "settlement") presentSettlement(ui.netView.settlement);
+    try {
+      renderBoard(ui.netView);
+      (result.events || []).forEach((event) => playNetEvent(event));
+    } finally {
+      showOnlineSettlementSafely(ui.netView);
+      syncDisconnectNotice(ui.netView);
+    }
   } finally {
     ui.busy = false;
     if (ui.pendingOnlineRefresh) {
@@ -1978,25 +2118,9 @@ function bind() {
   $("btn-join").addEventListener("click", joinOnline);
   $("btn-quick").addEventListener("click", quickPlay);
   $("btn-quit").addEventListener("click", () => $("btn-leave").click());
-  $("btn-leave").addEventListener("click", async () => {
-    ui.generation += 1;
-    clearTimeout(ui.timer);
-    clearTimeout(ui.diceHideTimer);
-    ui.diceVisible = false;
-    Net.resetRoomReconnect();
-    clearClaimWindow();
-    if (ui.mode === "online" && ui.roomId) {
-      const roomId = ui.roomId;
-      ui.mode = "offline";
-      ui.roomId = null;
-      $("net-banner").classList.remove("show");
-      $("net-banner").textContent = "";
-      await Net.unsubscribe();
-      await Net.leaveRoom(roomId);
-    }
-    ui.match = null;
-    show("screen-lobby");
-  });
+  $("btn-leave").addEventListener("click", () => leaveOnlineRoomToLobby());
+  const disconnectLeave = $("btn-disconnect-leave");
+  if (disconnectLeave) disconnectLeave.addEventListener("click", () => leaveOnlineRoomToLobby());
   $("btn-ready").addEventListener("click", async () => {
     if (ui.mode === "online") {
       await onlineAction(() => Net.toggleReady(ui.roomId));
@@ -2119,6 +2243,46 @@ async function boot() {
     handsFingerprint: () => (ui.match ? ui.match.hands.map((hand) => handFingerprint(hand)) : null),
     handsCodes: () => (ui.match ? ui.match.hands.map((hand) => hand.map((tile) => tileCode(tile))) : null),
     describeOnlineTransition: describeOnlineViewTransition,
+    findDroppedHumans,
+    shouldNotifyLeaveAfterDisconnect,
+    disconnectLeaveMessage,
+    humanDisconnectSec: HUMAN_DISCONNECT_SEC,
+    presenceHeartbeatMs: PRESENCE_HEARTBEAT_MS,
+    presentSettlement: (settlement) => presentSettlement(settlement),
+    showOnlineSettlementSafely: (view) => showOnlineSettlementSafely(view),
+    syncDisconnectNotice: (view) => syncDisconnectNotice(view),
+    showDisconnectLeaveModal: (dropped) => showDisconnectLeaveModal(dropped, { autoLeave: false }),
+    forceSelfDrawSettlement(input) {
+      const settlement = input || {
+        kind: "win",
+        isSelfDraw: true,
+        isRobKong: false,
+        winnerSeat: 0,
+        patternName: "平胡",
+        breakdown: [{ name: "平胡", fan: 0 }],
+        rawFan: 3,
+        scoredFan: 3,
+        capped: false,
+        deltas: [30, -10, -10, -10],
+        scores: [1030, 990, 990, 990],
+        hand: ["5s", "6s", "7s", "2t", "3t", "4t", "8w", "8w", "8w", "5w", "5w"],
+        melds: [{ type: "chi", tiles: ["1s", "2s", "3s"] }],
+      };
+      if (ui.netView) {
+        ui.netView = { ...ui.netView, phase: "settlement", status: "settlement", settlement };
+      }
+      if (ui.match) {
+        ui.match.phase = "settlement";
+        ui.match.settlement = settlement;
+      }
+      if (!ui.players || !ui.players.length) {
+        ui.players = [0, 1, 2, 3].map((seat) => ({ seat, name: `座位${seat + 1}`, score: 1000, isAi: seat !== 0 }));
+      }
+      ui.mySeat = 0;
+      presentSettlement(settlement);
+      return settlement;
+    },
+    leaveOnlineRoomToLobby,
     startingScores,
     setScores(scores) {
       const next = Array.from(scores || startingScores());
@@ -2168,7 +2332,7 @@ async function boot() {
   setBadge(result.ok ? "on" : "off", result.ok ? "已接通" : "單機開枱");
   setInterval(() => {
     if (ui.mode === "online" && ui.roomId) Net.touch(ui.roomId);
-  }, 20000);
+  }, PRESENCE_HEARTBEAT_MS);
   // 開發用：?demoClaim=1／?demoLateClaim=1／?demoAi=pong|chi|kong|win|self 自動開單機局（大廳唔另加掣）。
   if (demoKind()) setTimeout(() => quickPlay(), 350);
 }
