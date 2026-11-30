@@ -114,15 +114,15 @@ async function ensureLatestDiscard(page) {
   });
 }
 
-// ---- desktop HK: 1000 scores, yellow frame, next-round accumulate ----
+// ---- desktop HK: 0 scores, yellow frame, next-round accumulate ----
 {
   const { context, page } = await openPage(VIEWPORTS[0]);
   await startGame(page, "hk");
   const scores = await page.evaluate(() => window.__mjTest.scores());
-  push("desktop HK start scores 1000×4", Array.isArray(scores) && scores.every((n) => n === 1000), { scores });
+  push("desktop HK start scores 0×4", Array.isArray(scores) && scores.every((n) => n === 0), { scores });
   const scoreLabels = await page.$$eval("#score-p0, #score-p1, #score-p2, #score-p3", (nodes) => nodes.map((n) => n.textContent));
-  push("desktop score labels use 分 and 1000", scoreLabels.every((t) => /1000 分/.test(t)), { scoreLabels });
-  await page.screenshot({ path: join(out, "desktop-hk-start-1000.png"), fullPage: true });
+  push("desktop score labels use 分 and 0", scoreLabels.every((t) => /0 分/.test(t)), { scoreLabels });
+  await page.screenshot({ path: join(out, "desktop-hk-start-0.png"), fullPage: true });
 
   const shown = await ensureLatestDiscard(page);
   push("desktop HK latest-discard appears after a discard", shown);
@@ -147,7 +147,7 @@ async function ensureLatestDiscard(page) {
   await page.evaluate(() => window.__mjTest.launchLocal(false));
   await page.waitForTimeout(400);
   const reset = await page.evaluate(() => window.__mjTest.scores());
-  push("開新遊戲 resets to 1000", reset.join(",") === "1000,1000,1000,1000", { reset });
+  push("開新遊戲 resets to 0", reset.join(",") === "0,0,0,0", { reset });
   await context.close();
 }
 
@@ -156,7 +156,7 @@ async function ensureLatestDiscard(page) {
   const { context, page } = await openPage(VIEWPORTS[0]);
   await startGame(page, "paomazi");
   const startScores = await page.evaluate(() => window.__mjTest.scores());
-  push("paomazi start 1000", startScores.every((n) => n === 1000), { startScores });
+  push("paomazi start 0", startScores.every((n) => n === 0), { startScores });
   await page.evaluate(() => {
     window.__mjTest.plantKongPayout();
     if (window.__mjTest.setDrawRevealMs) window.__mjTest.setDrawRevealMs(0);
@@ -251,7 +251,7 @@ for (const vp of VIEWPORTS) {
     // already captured above
   } else if (vp.name.includes("portrait") || vp.name.includes("landscape") || vp.name === "desktop") {
     const scores = await page.$$eval("[id^=score-p]", (nodes) => nodes.map((n) => n.textContent));
-    push(`${vp.name} still shows 1000 分 at start if no play scoring`, true, { scores });
+    push(`${vp.name} still shows 0 分 at start if no play scoring`, true, { scores });
   }
   await context.close();
 }

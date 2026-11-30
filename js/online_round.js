@@ -41,7 +41,7 @@ export function describeOnlineViewTransition(prev, next) {
 }
 
 /** 新開房／重新開枱用嘅四人基數；同一場「下一局」唔好用呢個去覆蓋。 */
-export const STARTING_SCORES = [1000, 1000, 1000, 1000];
+export const STARTING_SCORES = [0, 0, 0, 0];
 
 export function isNewMatchResetRequired(kind) {
   return kind === "new-game" || kind === "new-room" || kind === "reopen";
@@ -89,4 +89,83 @@ export function disconnectLeaveMessage(dropped, options = {}) {
     return `有同學（${names.join("、")}）因為網絡問題，等了 ${seconds} 秒都未能返嚟。呢局要停止，請大家離開房間。`;
   }
   return `有同學因為網絡問題，等了 ${seconds} 秒都未能返嚟。呢局要停止，請大家離開房間。`;
+}
+
+/** 流動數據可能丟 Realtime 推送；定期拉 view 補漏。遠短過斷線 10 秒，唔好當心跳失敗。 */
+export const VIEW_POLL_MS = 2500;
+export const VIEW_POLL_RETRY_MS = 1000;
+
+export function isSameOnlineView(prev, next) {
+  if (!prev || !next) return false;
+  return Number(prev.eventSeq) === Number(next.eventSeq)
+    && prev.phase === next.phase
+    && prev.status === next.status
+    && Number(prev.version || 0) === Number(next.version || 0)
+    && Number(prev.roundNumber || 0) === Number(next.roundNumber || 0);
+}
+
+/**
+ * 輪詢結果。拉失敗只重試，唔當正式斷線，以免誤觸 t153 10 秒離房。
+ * @param {object|null} prev
+ * @param {object|null} next
+ * @param {{ failed?: boolean, retryMs?: number, intervalMs?: number }} [options]
+ */
+export function describeViewPoll(prev, next, options = {}) {
+  const failed = options.failed === true || !next;
+  if (failed) {
+    return {
+      apply: false,
+      retry: true,
+      retryMs: options.retryMs != null ? Number(options.retryMs) : VIEW_POLL_RETRY_MS,
+      closeSettlement: false,
+      playDice: false,
+      eventSeqReset: false,
+      enterNextHand: false,
+      skippedUnchanged: false,
+      treatAsDisconnect: false,
+    };
+  }
+  const transition = describeOnlineViewTransition(prev, next);
+  const unchanged = isSameOnlineView(prev, next)
+    && !transition.enterNextHand
+    && !transition.closeSettlement;
+  return {
+    apply: !unchanged,
+    retry: false,
+    retryMs: options.intervalMs != null ? Number(options.intervalMs) : VIEW_POLL_MS,
+    skippedUnchanged: unchanged,
+    treatAsDisconnect: false,
+    closeSettlement: transition.closeSettlement,
+    playDice: transition.playDice,
+    eventSeqReset: transition.eventSeqReset,
+    enterNextHand: transition.enterNextHand,
+  };
+}
+
+/**
+ * 模擬兩個客戶端：一個已係新一局，另一個仲停在結算，第一次 refresh 失敗後再跟上。
+ * @param {object} settlementView
+ * @param {object} nextHandView
+ * @param {{ failFirst?: boolean }} [options]
+ */
+export function laggingClientFollowNextRound(settlementView, nextHandView, options = {}) {
+  const host = describeOnlineViewTransition(settlementView, nextHandView);
+  const steps = [];
+  let laggingView = settlementView;
+  if (options.failFirst !== false) {
+    const failed = describeViewPoll(laggingView, null, { failed: true });
+    steps.push({ name: "first-refresh-failed", poll: failed, view: laggingView });
+  }
+  const caught = describeViewPoll(laggingView, nextHandView);
+  if (caught.apply && (caught.closeSettlement || caught.enterNextHand)) {
+    laggingView = nextHandView;
+  }
+  steps.push({ name: "retry-follows", poll: caught, view: laggingView });
+  return {
+    host,
+    steps,
+    laggingFollowed: !!(caught.apply && caught.closeSettlement && caught.enterNextHand),
+    laggingStillSettled: !!(laggingView && (laggingView.phase === "settlement" || laggingView.status === "settlement")),
+    treatAsDisconnect: steps.some((step) => step.poll && step.poll.treatAsDisconnect),
+  };
 }

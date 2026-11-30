@@ -21,19 +21,19 @@ function fresh(rules, scores) {
   return state;
 }
 
-// ---- 2. scores: new match 1000, next hand accumulates ----
+// ---- 2. scores: new match 0, next hand accumulates ----
 {
-  ok("startingScores is 1000×4", startingScores().join(",") === "1000,1000,1000,1000" && STARTING_SCORES.join(",") === "1000,1000,1000,1000");
+  ok("startingScores is 0×4", startingScores().join(",") === "0,0,0,0" && STARTING_SCORES.join(",") === "0,0,0,0");
   const a = createTable({ variant: "hk" }, startingScores());
-  ok("hk new table scores 1000", a.scores.join(",") === "1000,1000,1000,1000");
+  ok("hk new table scores 0", a.scores.join(",") === "0,0,0,0");
   const b = createTable({ variant: "paomazi" }, startingScores());
-  ok("paomazi new table scores 1000", b.scores.join(",") === "1000,1000,1000,1000");
+  ok("paomazi new table scores 0", b.scores.join(",") === "0,0,0,0");
   a.scores = [1080, 960, 980, 980];
   a.settlement = { kind: "win", winnerSeat: 0 };
   prepareNextRound(a);
   ok("下一局 keeps scores", a.scores.join(",") === "1080,960,980,980");
   const again = createTable({ variant: "hk" }, startingScores());
-  ok("開新遊戲 resets to 1000, does not keep 1080", again.scores.join(",") === "1000,1000,1000,1000");
+  ok("開新遊戲 resets to 0, does not keep 1080", again.scores.join(",") === "0,0,0,0");
 }
 
 // ---- 4. four of each tile, deal / play / kong ----
@@ -216,12 +216,12 @@ function fresh(rules, scores) {
     status: "playing",
     eventSeq: 3,
     settlement: null,
-    scores: [1000, 1000, 1000, 1000],
+    scores: [0, 0, 0, 0],
     recentEvents: [{ type: "dice", seq: 1 }],
   };
   const start = describeOnlineViewTransition(firstHand, afterCreate);
   ok("first start from waiting does not require closeSettlement", start.closeSettlement === false || start.enterNextHand === false);
-  ok("new room scores 1000", afterCreate.scores.every((n) => n === 1000));
+  ok("new room scores 0", afterCreate.scores.every((n) => n === 0));
 
   const stay = describeOnlineViewTransition(settlementView, settlementView);
   ok("still settled: do not close", stay.closeSettlement === false && stay.enterNextHand === false);

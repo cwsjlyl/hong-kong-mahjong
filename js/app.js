@@ -3,15 +3,20 @@ import {
   declareSelfWin, declareConcealedKong, declareAddedKong, resolveClaims,
   openClaims, actionableOpenClaims, claimIsActionable, legalSelfActions,
   prepareNextRound, seatWind, tileCode, tileLabel, sortHand, parseCode,
-  isPaoMaZai, normalizeRules, startingScores, declareDraw, tileInventory,
+  isPaoMaZai, normalizeRules, startingScores, STARTING_SCORE, declareDraw, tileInventory,
   inventoryViolations, handFingerprint,
 } from "./mahjong_engine.js";
-import { describeOnlineViewTransition, findDroppedHumans, shouldNotifyLeaveAfterDisconnect, disconnectLeaveMessage, HUMAN_DISCONNECT_SEC, PRESENCE_HEARTBEAT_MS } from "./online_round.js";
+import { describeOnlineViewTransition, describeViewPoll, STARTING_SCORES, findDroppedHumans, shouldNotifyLeaveAfterDisconnect, disconnectLeaveMessage, HUMAN_DISCONNECT_SEC, PRESENCE_HEARTBEAT_MS, VIEW_POLL_MS, VIEW_POLL_RETRY_MS, laggingClientFollowNextRound } from "./online_round.js";
 import {
   AI_DISCARD_REVEAL_MS, isAiSeat, lastDiscardCode, lastDiscardIsAi,
   planAiDiscardReveals,
 } from "./ai_discard_reveal.js";
 import { SoundManager } from "./sound.js";
+import {
+  PAOMAZI_FX_MS, fxKindFromEvent, shouldPlayPaomaziFx, tilesFromEvent,
+  playPaomaziFx, clearPaomaziFx, fxState as paomaziFxState,
+  preloadPaomaziFx,
+} from "./paomazi_fx.js";
 import { decideClaim as decideClaimHk, decideSelfTurn as decideSelfTurnHk, randomNickname, normalizeLevel, AI_LEVELS } from "./ai.js";
 import { decideClaimPao, decideSelfTurnPao } from "./ai_paomazi.js";
 import * as Net from "./supabase_sync.js";
@@ -90,6 +95,12 @@ const ui = {
   drawRevealTimer: 0,
   drawRevealMs: DRAW_REVEAL_MS,
   pendingOnlineRefresh: false,
+  viewPollTimer: 0,
+  viewPollRetryTimer: 0,
+  refreshingOnline: false,
+  paomaziFxMs: PAOMAZI_FX_MS,
+  paomaziFxUntil: 0,
+  paomaziFxKind: "",
 };
 
 function show(id) {
@@ -156,6 +167,7 @@ function paintVariantButtons() {
   if (pao) pao.hidden = ui.variant !== "paomazi";
   const pill = $("rule-pill");
   if (pill) pill.textContent = ui.variant === "paomazi" ? "跑馬仔 · 底分 10" : "全統計分";
+  if (ui.variant === "paomazi") preloadPaomaziFx("paomazi");
 }
 
 function bindVariantButtons() {
@@ -239,11 +251,11 @@ function renderAvatarGrid() {
 }
 
 function emptySeat(seat) {
-  return { seat, name: "等待真人", avatar: "", isAi: false, isEmpty: true, ready: false, score: 1000, connected: true };
+  return { seat, name: "等待真人", avatar: "", isAi: false, isEmpty: true, ready: false, score: STARTING_SCORE, connected: true };
 }
 
 function meSeat(seat, ready) {
-  return { seat, name: ui.profile.name, avatar: ui.profile.avatar, isAi: false, isEmpty: false, ready, score: 1000, connected: true };
+  return { seat, name: ui.profile.name, avatar: ui.profile.avatar, isAi: false, isEmpty: false, ready, score: STARTING_SCORE, connected: true };
 }
 
 function aiSeat(seat, used, usedAvatars = []) {
@@ -260,13 +272,79 @@ function aiSeat(seat, used, usedAvatars = []) {
     isAi: true,
     isEmpty: false,
     ready: true,
-    score: 1000,
+    score: STARTING_SCORE,
     connected: true,
   };
 }
 
 function visualOf(seat) {
   return (seat - ui.mySeat + 4) % 4;
+}
+
+function currentVariant() {
+  if (ui.variant) return ui.variant;
+  if (ui.match && ui.match.rules) return ui.match.rules.variant;
+  if (ui.netView && ui.netView.rules) return ui.netView.rules.variant;
+  return "hk";
+}
+
+function preloadFxForCurrentVariant() {
+  const variant = currentVariant() === "paomazi" ? "paomazi" : "hk";
+  preloadPaomaziFx(variant);
+}
+
+function maybePlayPaomaziFx(event) {
+  if (!shouldPlayPaomaziFx(currentVariant(), event)) return false;
+  const kind = fxKindFromEvent(event);
+  if (!kind) return false;
+  const now = Date.now();
+  if (ui.paomaziFxUntil && now < ui.paomaziFxUntil && ui.paomaziFxKind === kind) return false;
+  const duration = Number.isFinite(ui.paomaziFxMs) ? Math.max(0, ui.paomaziFxMs) : PAOMAZI_FX_MS;
+  ui.paomaziFxKind = kind;
+  ui.paomaziFxUntil = now + Math.max(200, duration);
+  playPaomaziFx({
+    kind,
+    tiles: tilesFromEvent(event, kind),
+    duration,
+    getTileSrc: getTileSrcByCode,
+    sound: SoundManager.enabled,
+  });
+  return true;
+}
+
+function clearViewPoll() {
+  if (ui.viewPollTimer) {
+    clearInterval(ui.viewPollTimer);
+    ui.viewPollTimer = 0;
+  }
+  if (ui.viewPollRetryTimer) {
+    clearTimeout(ui.viewPollRetryTimer);
+    ui.viewPollRetryTimer = 0;
+  }
+}
+
+function scheduleViewPollRetry(ms) {
+  if (ui.viewPollRetryTimer) clearTimeout(ui.viewPollRetryTimer);
+  const roomId = ui.roomId;
+  const gen = ui.generation;
+  ui.viewPollRetryTimer = setTimeout(() => {
+    ui.viewPollRetryTimer = 0;
+    if (ui.generation !== gen || ui.mode !== "online" || ui.roomId !== roomId) return;
+    refreshOnline({ fromPoll: true });
+  }, Math.max(200, ms == null ? VIEW_POLL_RETRY_MS : ms));
+}
+
+function startViewPoll() {
+  clearViewPoll();
+  if (ui.mode !== "online" || !ui.roomId) return;
+  const roomId = ui.roomId;
+  ui.viewPollTimer = setInterval(() => {
+    if (ui.mode !== "online" || ui.roomId !== roomId) {
+      clearViewPoll();
+      return;
+    }
+    refreshOnline({ fromPoll: true });
+  }, VIEW_POLL_MS);
 }
 
 function currentView() {
@@ -467,7 +545,7 @@ function renderDice(values) {
 }
 
 function resetPlayersToStartingScores() {
-  ui.players = (ui.players || []).map((player) => ({ ...player, score: 1000 }));
+  ui.players = (ui.players || []).map((player) => ({ ...player, score: STARTING_SCORE }));
 }
 
 function renderLatestDiscard(view) {
@@ -652,7 +730,10 @@ function renderBoard(view) {
     $(`card-p${visual}`).classList.toggle("active", view.currentTurn === seat && view.phase !== "settlement");
     $(`wind-p${visual}`).textContent = seatWind(seat, view.dealerSeat);
     $(`name-p${visual}`).textContent = player.name || "座位";
-    $(`score-p${visual}`).textContent = `${view.scores[seat]} 分`;
+    const scoreNode = $(`score-p${visual}`);
+    const scoreVal = Number(view.scores[seat]);
+    scoreNode.textContent = `${scoreVal} 分`;
+    scoreNode.classList.toggle("is-negative", Number.isFinite(scoreVal) && scoreVal < 0);
     setAvatar($(`avatar-p${visual}`), player.avatar);
 
     const meldBox = $(`melds-p${visual}`);
@@ -1140,7 +1221,11 @@ function tryResolveClaimWindow() {
 
 function playLogSince(prevSeq) {
   if (!ui.match) return;
-  (ui.match.log || []).filter((event) => (event.seq || 0) > prevSeq).forEach((event) => {
+  const events = (ui.match.log || []).filter((event) => (event.seq || 0) > prevSeq);
+  const fxEvent = events.find((event) => event.type !== "kong_payout" && fxKindFromEvent(event))
+    || events.find((event) => fxKindFromEvent(event));
+  if (fxEvent) maybePlayPaomaziFx(fxEvent);
+  events.forEach((event) => {
     if (event.type === "pong") speak(event.seat, "pong");
     else if (event.type === "chi") speak(event.seat, "chi");
     else if (event.type === "kong" || event.type === "concealed_kong" || event.type === "added_kong") speak(event.seat, "kong");
@@ -1364,12 +1449,14 @@ function launchLocal(nextRound) {
   clearClaimWindow();
   resetDrawBannerState();
   cancelAiReveal();
+  clearPaomaziFx();
   ui._demoForceClaim = null;
   closeModal("modal-score");
   $("net-banner").classList.remove("show");
   $("net-banner").textContent = "";
+  preloadFxForCurrentVariant();
   if (!ui.match || !nextRound) {
-    // 開新遊戲／開新房／重新開枱：四人由 1000 分重新計。下一局走 prepareNextRound 累積。
+    // 開新遊戲／開新房／重新開枱：四人由 0 分重新計。下一局走 prepareNextRound 累積。輸咗可以係負數。
     resetPlayersToStartingScores();
     ui.match = createTable({
       variant: ui.variant,
@@ -1533,16 +1620,19 @@ function playAiSelf(seat) {
     declareSelfWin(match, seat);
     speak(seat, "self");
     SoundManager.playVictory();
+    maybePlayPaomaziFx({ type: "self_draw", seat, tiles: (match.settlement && match.settlement.hand) || [] });
     return;
   }
   if (decision.action === "concealed_kong") {
     declareConcealedKong(match, seat, decision.code);
     speak(seat, "kong");
+    maybePlayPaomaziFx({ type: "concealed_kong", seat, tiles: [decision.code, decision.code, decision.code, decision.code] });
     return;
   }
   if (decision.action === "added_kong") {
     declareAddedKong(match, seat, decision.code);
     speak(seat, "kong");
+    maybePlayPaomaziFx({ type: "added_kong", seat, tiles: [decision.code, decision.code, decision.code, decision.code] });
     return;
   }
   // 電腦只可以打出手上已有嘅牌，唔可以中途變出一隻。
@@ -1577,6 +1667,7 @@ function onSelfWin() {
   if (!result.ok) return;
   speak(ui.mySeat, "self");
   SoundManager.playVictory();
+  maybePlayPaomaziFx({ type: "self_draw", seat: ui.mySeat, tiles: (ui.match.settlement && ui.match.settlement.hand) || [] });
   pump();
 }
 
@@ -1587,6 +1678,7 @@ function onConcealed(code) {
   }
   declareConcealedKong(ui.match, ui.mySeat, code);
   speak(ui.mySeat, "kong");
+  maybePlayPaomaziFx({ type: "concealed_kong", seat: ui.mySeat, tiles: [code, code, code, code] });
   pump();
 }
 
@@ -1597,6 +1689,7 @@ function onAdded(code) {
   }
   declareAddedKong(ui.match, ui.mySeat, code);
   speak(ui.mySeat, "kong");
+  maybePlayPaomaziFx({ type: "added_kong", seat: ui.mySeat, tiles: [code, code, code, code] });
   pump();
 }
 
@@ -1908,6 +2001,7 @@ function applyRoom(view, hostHint) {
   ui.maxFan = view.rules.maxFan;
   ui.includeFlowers = view.rules.includeFlowers;
   if (view.rules.variant) ui.variant = view.rules.variant === "paomazi" ? "paomazi" : "hk";
+  preloadFxForCurrentVariant();
   if (view.rules.winMode) ui.winMode = view.rules.winMode === "selfdraw" ? "selfdraw" : "both";
   if (view.rules.aiLevel || view.aiLevel) ui.aiLevel = normalizeLevel(view.rules.aiLevel || view.aiLevel);
   ui.players = view.players;
@@ -1980,6 +2074,8 @@ function leaveOnlineRoomToLobby() {
   clearClaimWindow();
   resetDrawBannerState();
   cancelAiReveal();
+  clearPaomaziFx();
+  clearViewPoll();
   const roomId = ui.mode === "online" ? ui.roomId : null;
   if (roomId) {
     ui.mode = "offline";
@@ -2077,67 +2173,91 @@ function attachOnlineReconnect() {
     },
   });
   Net.subscribe(roomId, () => refreshOnline());
+  startViewPoll();
 }
 
-async function refreshOnline() {
+async function refreshOnline(options = {}) {
   if (ui.mode !== "online" || !ui.roomId) return;
+  const fromPoll = !!options.fromPoll;
   if (ui.busy || ui.aiRevealActive) {
     ui.pendingOnlineRefresh = true;
     return;
   }
+  if (ui.refreshingOnline) return;
+  ui.refreshingOnline = true;
   const roomId = ui.roomId;
-  const result = await Net.getGameView(roomId);
-  if (ui.mode !== "online" || ui.roomId !== roomId) return;
-  if (!result.ok) {
-    const state = Net.noteRoomLinkFail();
-    if (state && state.formal) {
-      $("net-banner").textContent = "你已經斷線超過 10 秒，未能接通。請離開房間；其他同學會一齊收到通知。";
-      $("net-banner").classList.add("show");
-      ui.localDisconnectNotice = true;
-      showDisconnectLeaveModal([], { seconds: HUMAN_DISCONNECT_SEC });
-    } else if (!state || !state.retrying) {
-      $("net-banner").textContent = "線唔穩，再試緊接通…";
-      $("net-banner").classList.add("show");
-      Net.noteRoomLinkFail();
+  try {
+    const result = await Net.getGameView(roomId);
+    if (ui.mode !== "online" || ui.roomId !== roomId) return;
+    if (!result.ok) {
+      // 輪詢失敗只重試，唔走 t153 斷線 10 秒離房；訂閱觸發嘅 refresh 維持原有重連邏輯。
+      if (fromPoll) {
+        scheduleViewPollRetry(VIEW_POLL_RETRY_MS);
+        return;
+      }
+      const state = Net.noteRoomLinkFail();
+      if (state && state.formal) {
+        $("net-banner").textContent = "你已經斷線超過 10 秒，未能接通。請離開房間；其他同學會一齊收到通知。";
+        $("net-banner").classList.add("show");
+        ui.localDisconnectNotice = true;
+        showDisconnectLeaveModal([], { seconds: HUMAN_DISCONNECT_SEC });
+      } else if (!state || !state.retrying) {
+        $("net-banner").textContent = "線唔穩，再試緊接通…";
+        $("net-banner").classList.add("show");
+        Net.noteRoomLinkFail();
+      }
+      return;
     }
-    return;
-  }
-  Net.noteRoomLinkOk();
-  $("net-banner").classList.remove("show");
-  ui.localDisconnectNotice = false;
-  const previousView = ui.netView;
-  const previous = previousView ? previousView.eventSeq : 0;
-  const transition = describeOnlineViewTransition(previousView, result.view);
-  applyRoom(result.view, ui.isHost);
-  if (transition.closeSettlement || transition.enterNextHand) {
-    closeModal("modal-score");
-    resetDrawBannerState();
-  }
-  if (result.view.status === "playing" || result.view.phase === "settlement" || result.view.phase === "discard" || result.view.phase === "claim" || result.view.phase === "rob" || result.view.phase === "dice") {
-    show("screen-game");
-    const rawEvents = result.view.recentEvents || [];
-    const events = transition.eventSeqReset || transition.enterNextHand
-      ? rawEvents
-      : rawEvents.filter((event) => event.seq > previous);
-    const present = () => {
-      const revealing = beginOnlineViewPresentation(previousView, events, transition);
-      if (!revealing) showOnlineSettlementSafely(ui.netView);
-      syncDisconnectNotice(ui.netView);
-    };
-    if (transition.playDice || (events.some((event) => event.type === "dice") && (previous === 0 || transition.enterNextHand))) {
-      renderBoard(ui.netView);
-      animateDice(ui.netView.dice, present);
+    if (!fromPoll) {
+      Net.noteRoomLinkOk();
+      $("net-banner").classList.remove("show");
+      ui.localDisconnectNotice = false;
     } else {
-      present();
+      Net.noteRoomLinkOk();
     }
-  } else {
-    closeModal("modal-score");
-    show("screen-waiting");
-    renderWaiting();
+    const previousView = ui.netView;
+    const previous = previousView ? previousView.eventSeq : 0;
+    const transition = describeOnlineViewTransition(previousView, result.view);
+    const poll = fromPoll ? describeViewPoll(previousView, result.view) : null;
+    if (poll && poll.skippedUnchanged) {
+      applyRoom(result.view, ui.isHost);
+      syncDisconnectNotice(ui.netView);
+      return;
+    }
+    applyRoom(result.view, ui.isHost);
+    if (transition.closeSettlement || transition.enterNextHand) {
+      closeModal("modal-score");
+      resetDrawBannerState();
+    }
+    if (result.view.status === "playing" || result.view.phase === "settlement" || result.view.phase === "discard" || result.view.phase === "claim" || result.view.phase === "rob" || result.view.phase === "dice") {
+      show("screen-game");
+      const rawEvents = result.view.recentEvents || [];
+      const events = transition.eventSeqReset || transition.enterNextHand
+        ? rawEvents
+        : rawEvents.filter((event) => event.seq > previous);
+      const present = () => {
+        const revealing = beginOnlineViewPresentation(previousView, events, transition);
+        if (!revealing) showOnlineSettlementSafely(ui.netView);
+        syncDisconnectNotice(ui.netView);
+      };
+      if (transition.playDice || (events.some((event) => event.type === "dice") && (previous === 0 || transition.enterNextHand))) {
+        renderBoard(ui.netView);
+        animateDice(ui.netView.dice, present);
+      } else {
+        present();
+      }
+    } else {
+      closeModal("modal-score");
+      show("screen-waiting");
+      renderWaiting();
+    }
+  } finally {
+    ui.refreshingOnline = false;
   }
 }
 
 function playNetEvent(event) {
+  if (!event) return;
   if (event.type === "discard") SoundManager.playTileHit();
   if (event.type === "pong") speak(event.seat, "pong");
   if (event.type === "chi") speak(event.seat, "chi");
@@ -2150,6 +2270,7 @@ function playNetEvent(event) {
     speak(event.seat, "self");
     SoundManager.playVictory();
   }
+  maybePlayPaomaziFx(event);
 }
 
 async function onlineAction(fn) {
@@ -2431,6 +2552,75 @@ async function boot() {
     handsFingerprint: () => (ui.match ? ui.match.hands.map((hand) => handFingerprint(hand)) : null),
     handsCodes: () => (ui.match ? ui.match.hands.map((hand) => hand.map((tile) => tileCode(tile))) : null),
     describeOnlineTransition: describeOnlineViewTransition,
+    describeViewPoll,
+    laggingClientFollowNextRound,
+    viewPollMs: VIEW_POLL_MS,
+    viewPollRetryMs: VIEW_POLL_RETRY_MS,
+    startingScore: STARTING_SCORE,
+    preloadPaomaziFx,
+    playPaomaziFx(kind, tiles, duration) {
+      const ms = duration == null ? (Number.isFinite(ui.paomaziFxMs) ? ui.paomaziFxMs : PAOMAZI_FX_MS) : duration;
+      ui.variant = "paomazi";
+      return playPaomaziFx({
+        kind,
+        tiles,
+        duration: ms,
+        getTileSrc: getTileSrcByCode,
+        sound: false,
+      });
+    },
+    setPaomaziFxMs(ms) { ui.paomaziFxMs = Math.max(0, Number(ms) || 0); },
+    clearPaomaziFx,
+    paomaziFxState: paomaziFxState,
+    maybePlayPaomaziFx,
+    playNetEvent,
+    presentOnlineRefresh(previous, next, options = {}) {
+      ui.mode = "online";
+      ui.roomId = (next && next.roomId) || (previous && previous.roomId) || ui.roomId || "t157-demo";
+      ui.mySeat = (next && next.mySeat != null) ? next.mySeat : (previous && previous.mySeat != null ? previous.mySeat : 0);
+      if (previous && previous.players) ui.players = previous.players;
+      else if (next && next.players) ui.players = next.players;
+      ui.netView = previous ? adaptView(previous) : null;
+      show("screen-game");
+      if (previous && previous.phase === "settlement" && previous.settlement) {
+        presentSettlement(previous.settlement);
+      }
+      const failed = options.failed === true || !next;
+      const poll = describeViewPoll(previous, failed ? null : next, { failed });
+      if (failed || !poll.apply) {
+        return {
+          poll,
+          settlementOpen: !!($("modal-score") && $("modal-score").classList.contains("active")),
+          phase: ui.netView && ui.netView.phase,
+        };
+      }
+      const transition = describeOnlineViewTransition(previous, next);
+      applyRoom(next, true);
+      if (transition.closeSettlement || transition.enterNextHand) {
+        closeModal("modal-score");
+        resetDrawBannerState();
+      }
+      if (next.status === "playing" || next.phase === "settlement" || next.phase === "discard" || next.phase === "claim" || next.phase === "rob" || next.phase === "dice") {
+        show("screen-game");
+        if (!options.skipDice && transition.playDice) {
+          renderBoard(ui.netView);
+        } else if (ui.netView) {
+          renderBoard(ui.netView);
+        }
+        if (ui.netView && ui.netView.phase === "settlement") showOnlineSettlementSafely(ui.netView);
+      } else {
+        closeModal("modal-score");
+        show("screen-waiting");
+        renderWaiting();
+      }
+      return {
+        poll,
+        transition,
+        settlementOpen: !!($("modal-score") && $("modal-score").classList.contains("active")),
+        phase: ui.netView && ui.netView.phase,
+        scores: (ui.netView && ui.netView.scores) || [],
+      };
+    },
     findDroppedHumans,
     shouldNotifyLeaveAfterDisconnect,
     disconnectLeaveMessage,
@@ -2464,7 +2654,7 @@ async function boot() {
         ui.match.settlement = settlement;
       }
       if (!ui.players || !ui.players.length) {
-        ui.players = [0, 1, 2, 3].map((seat) => ({ seat, name: `座位${seat + 1}`, score: 1000, isAi: seat !== 0 }));
+        ui.players = [0, 1, 2, 3].map((seat) => ({ seat, name: `座位${seat + 1}`, score: STARTING_SCORE, isAi: seat !== 0 }));
       }
       ui.mySeat = 0;
       presentSettlement(settlement);

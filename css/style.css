@@ -1033,6 +1033,10 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   font-size: 12px;
 }
 
+.player-card .score.is-negative {
+  color: #ff8a80;
+}
+
 .wind-badge {
   position: absolute;
   top: -8px;
@@ -2448,4 +2452,171 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 }
 #modal-disconnect {
   z-index: 70;
+}
+
+/* t157／t158：跑馬仔（大陸麻雀）開槓／暗槓／自摸／食糊橫向特效帶。
+   Gemini 3 幀光帶循環 + 速度線；pointer-events: none，唔攔截點擊。 */
+.paomazi-fx {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+  padding: 0 4vw;
+}
+.paomazi-fx[hidden] { display: none !important; }
+.paomazi-fx-ribbon {
+  position: relative;
+  width: min(960px, 100%);
+  max-width: 100%;
+  height: clamp(64px, 16vh, 112px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 18px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: transparent;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+}
+.paomazi-fx-frames,
+.paomazi-fx-streaks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 8%, #000 92%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 8%, #000 92%, transparent 100%);
+}
+.paomazi-fx-frames { z-index: 0; }
+.paomazi-fx-streaks {
+  z-index: 1;
+  mix-blend-mode: screen;
+  opacity: 0.9;
+}
+.paomazi-fx-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.paomazi-fx-frame.is-on { opacity: 1; }
+.paomazi-fx-streaks img {
+  position: absolute;
+  top: -40%;
+  left: -25%;
+  height: 180%;
+  width: auto;
+  min-width: 150%;
+  max-width: none;
+  object-fit: cover;
+  pointer-events: none;
+}
+.paomazi-fx-label {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 auto;
+  font-family: var(--font-serif);
+  font-weight: 900;
+  font-size: clamp(22px, 5.2vw, 42px);
+  letter-spacing: 0.18em;
+  color: #fffef6;
+  -webkit-text-stroke: 0.045em rgba(16, 6, 4, 0.85);
+  paint-order: stroke fill;
+  text-shadow:
+    0 1px 0 #1a0a06,
+    0 2px 0 #2a1008,
+    0 0 6px rgba(0, 0, 0, 0.95),
+    0 0 14px rgba(0, 0, 0, 0.85);
+  background: rgba(8, 4, 2, 0.38);
+  padding: 0.06em 0.32em 0.1em;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.paomazi-fx.kind-concealed_kong .paomazi-fx-label {
+  background: rgba(8, 4, 18, 0.4);
+  -webkit-text-stroke: 0.045em rgba(10, 6, 24, 0.85);
+  text-shadow:
+    0 1px 0 #0c0818,
+    0 2px 0 #1a1033,
+    0 0 6px rgba(0, 0, 0, 0.95),
+    0 0 14px rgba(0, 0, 0, 0.85);
+}
+.paomazi-fx-track {
+  position: relative;
+  z-index: 2;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+.paomazi-fx-tile {
+  flex: 0 0 auto;
+  width: clamp(34px, 7.2vw, 58px);
+  height: clamp(48px, 10.2vw, 80px);
+  margin-right: clamp(-8px, -1vw, -2px);
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.45));
+}
+.paomazi-fx-tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+/* 凍結在動畫中間：第 2 幀光脈衝 + 飛牌半途 + 速度線偏右 */
+.paomazi-fx.is-frozen .paomazi-fx-frame { opacity: 0; }
+.paomazi-fx.is-frozen .paomazi-fx-frame[data-frame="1"],
+.paomazi-fx.is-frozen .paomazi-fx-frame.is-on { opacity: 1; }
+.paomazi-fx.is-frozen .paomazi-fx-tile {
+  transform: translateX(28%) rotate(4deg);
+  opacity: 1;
+}
+.paomazi-fx.is-frozen .paomazi-fx-streaks img {
+  transform: translateX(-8%);
+}
+@media (max-width: 480px) {
+  .paomazi-fx { padding: 0 2vw; }
+  .paomazi-fx-ribbon { height: clamp(56px, 18vh, 88px); padding: 0 12px 0 14px; gap: 8px; }
+  .paomazi-fx-label { letter-spacing: 0.08em; }
+}
+/* 直向時特效帶對準枱面，唔好連底部手牌區一齊垂直置中而偏低 */
+@media (orientation: portrait) and (min-height: 600px) {
+  .paomazi-fx { padding-bottom: 18vh; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .paomazi-fx { padding: 0 14vw; }
+  .paomazi-fx-ribbon { height: clamp(48px, 28vh, 72px); padding: 0 12px; }
+  .paomazi-fx-label { font-size: clamp(18px, 4.6vh, 28px); letter-spacing: 0.1em; }
+  .paomazi-fx-tile { width: clamp(28px, 8vh, 44px); height: clamp(40px, 12vh, 60px); }
+  .paomazi-fx-frames,
+  .paomazi-fx-streaks {
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 14%, #000 86%, transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, #000 14%, #000 86%, transparent 100%);
+  }
+}
+/* iPad 橫屏等較矮橫向：收窄兩端，光帶邊緣較透，盡量唔長時間完全遮死左右玩家名 */
+@media (min-height: 501px) and (max-height: 820px) and (orientation: landscape) {
+  .paomazi-fx { padding: 0 11vw; }
+  .paomazi-fx-ribbon { height: clamp(56px, 14vh, 88px); }
+  .paomazi-fx-frames,
+  .paomazi-fx-streaks {
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .paomazi-fx-ribbon, .paomazi-fx-tile, .paomazi-fx-shine, .paomazi-fx-frame, .paomazi-fx-streaks img, .paomazi-fx-frames {
+    animation: none !important;
+  }
 }
