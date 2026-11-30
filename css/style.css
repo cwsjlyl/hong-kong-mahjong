@@ -2422,3 +2422,22 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   .opp.east .backs.is-open { max-width: 92px; }
   .opp.north .backs.is-open { max-width: 72%; }
 }
+
+/* t153：斷線 10 秒後通知全體離房 */
+.disconnect-modal-card {
+  max-width: 420px;
+  text-align: center;
+}
+.disconnect-modal-card h2 {
+  margin: 0 0 12px;
+  font-size: 22px;
+}
+.disconnect-modal-card p {
+  margin: 0 0 18px;
+  font-size: 16px;
+  line-height: 1.6;
+  font-weight: 700;
+}
+#modal-disconnect {
+  z-index: 70;
+}
