@@ -28,6 +28,7 @@ import {
   isValidAvatarSrc,
   preloadAllAssets,
 } from "./assets.js";
+import { syncDiscardPrompt } from "./discard_prompt.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -763,6 +764,12 @@ function renderBoard(view) {
   }
   renderDice(view.dice || [1, 1, 1]);
   renderLatestDiscard(view);
+  const latestWrap = $("latest-discard-wrap");
+  syncDiscardPrompt(view, {
+    mySeat: ui.mySeat,
+    dealing: ui.dealing,
+    latestDiscardVisible: !!(latestWrap && !latestWrap.hidden),
+  });
   renderDrawBanner(view);
 
   for (let seat = 0; seat < 4; seat += 1) {
@@ -2734,6 +2741,10 @@ async function boot() {
       };
     },
     hideDice() { setDiceShown(false); },
+    discardPromptVisible() {
+      const el = $("discard-prompt");
+      return !!(el && !el.hidden);
+    },
     plantKongPayout() {
       if (!ui.match) return false;
       ui.match.scores = [1060, 980, 980, 980];
