@@ -29,7 +29,7 @@
 
   <!-- 頂部導航列 -->
   <header class="topbar">
-    <div class="brand">
+    <div class="brand" id="brand">
       <div class="brand-logo" aria-hidden="true">
         <img src="assets/tiles/dragon_f.png" alt="" width="28" height="38">
       </div>
@@ -37,6 +37,12 @@
         <h1>放左工，開枱啦！</h1>
         <p>港式麻雀 · 開枱就打</p>
       </div>
+    </div>
+    <div class="game-hud" id="game-hud" aria-live="polite">
+      <strong id="round-label">東風圈</strong>
+      <span id="dealer-label"></span>
+      <span id="turn-label"></span>
+      <span id="tiles-label"></span>
     </div>
     <div class="header-controls">
       <div class="badge" id="db-status-badge">
@@ -140,7 +146,7 @@
                   <button type="button" class="win-mode-btn" data-win-mode="selfdraw">只能自摸</button>
                 </div>
               </div>
-              <p class="note compact-note">136 隻牌，無花牌，唔可以上牌，推倒胡就食得。食糊後喺牌牆尾翻 1 隻獎馬。底分 10 分。</p>
+              <p class="note compact-note">136 隻牌，無花牌，唔可以上牌，推倒胡就食得。只有自摸先會喺牌牆尾翻 1 隻獎馬；點炮同搶槓胡唔翻馬。底分 10 分。</p>
             </div>
 
             <div class="ai-level-field" id="lobby-ai-level">
@@ -243,9 +249,6 @@
           <div class="river-pos south" id="river-p0"></div>
 
           <div class="table-center">
-            <strong id="round-label">東風圈</strong>
-            <span id="dealer-label"></span>
-            <span id="tiles-label"></span>
             <span id="rules-label" hidden></span>
             <div class="dice" id="dice"></div>
             <div id="latest-discard-wrap" class="latest-discard-wrap" hidden>

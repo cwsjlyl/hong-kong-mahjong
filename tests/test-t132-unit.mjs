@@ -1,3 +1,6 @@
+// t163 定稿包：點炮／搶槓胡斷言已改為新規則（無馬、+10／+30、pattern「推倒胡」）。
+// 引擎由本包 ../js/mahjong_engine.js 載入。ai.js／ai_paomazi.js 唔喺呢個定稿包內（同 t161 一樣未改）；
+// 喺倉根／測試替身目錄要有 js/ai.js 同 js/ai_paomazi.js。
 import { writeFileSync, mkdirSync } from "fs";
 import {
   createTable, beginRound, finishDice, discardById, answerClaim, resolveClaims,
@@ -6,9 +9,9 @@ import {
   createDeck, checkPaoMaZaiWin, isPaoMaZai, normalizeRules, horseOffset,
   horseSeat, isWinnerHorse, calculatePaoMaZaiScore, paoMaZaiDeltas,
   canPong, chiCombinations, addedKongOptions,
-} from "../game/js/mahjong_engine.js";
-import { decideClaim as decideClaimHk, decideSelfTurn as decideSelfTurnHk } from "../game/js/ai.js";
-import { decideClaimPao, decideSelfTurnPao, pickDiscardPao } from "../game/js/ai_paomazi.js";
+} from "../js/mahjong_engine.js";
+import { decideClaim as decideClaimHk, decideSelfTurn as decideSelfTurnHk } from "../js/ai.js";
+import { decideClaimPao, decideSelfTurnPao, pickDiscardPao } from "../js/ai_paomazi.js";
 
 const results = [];
 function ok(name, cond, info) {
@@ -155,8 +158,11 @@ function paoTable() {
   ok("discard offers win to seat 1", claim && claim.actions.includes("win"));
   answerClaim(state, 1, { action: "win" }, { defer: true });
   resolveClaims(state);
-  ok("discard win horse hit: +20 from discarder only",
-    state.settlement && state.settlement.horseHit === true && state.settlement.deltas[1] === 20 && state.settlement.deltas[0] === -20 && state.settlement.deltas[2] === 0,
+  ok("discard win no horse: +10 from discarder only, wall kept, pattern 推倒胡",
+    state.settlement && state.settlement.horseHit === false && !state.settlement.horseTile
+    && state.settlement.patternName === "推倒胡"
+    && state.settlement.deltas[1] === 10 && state.settlement.deltas[0] === -10 && state.settlement.deltas[2] === 0
+    && state.wall.length === 1,
     state.settlement);
 }
 
@@ -253,8 +259,11 @@ function paoTable() {
   if (claim) answerClaim(state, 1, { action: "win" }, { defer: true });
   resolveClaims(state);
   ok("rob kong win by seat 1", state.settlement && state.settlement.isRobKong && state.settlement.winnerSeat === 1, state.settlement);
-  ok("rob kong horse hit, opener pays 60, others 0",
-    state.settlement && state.settlement.horseHit === true && state.settlement.deltas[1] === 60 && state.settlement.deltas[0] === -60 && state.settlement.deltas[2] === 0 && state.settlement.deltas[3] === 0,
+  ok("rob kong no horse, opener pays 30, others 0, wall kept, pattern 推倒胡",
+    state.settlement && state.settlement.horseHit === false && !state.settlement.horseTile
+    && state.settlement.patternName === "推倒胡"
+    && state.settlement.deltas[1] === 30 && state.settlement.deltas[0] === -30 && state.settlement.deltas[2] === 0 && state.settlement.deltas[3] === 0
+    && state.wall.length === 1,
     state.settlement);
   ok("no added-kong payout when robbed", !state.log.some((e) => e.type === "kong_payout"));
 }

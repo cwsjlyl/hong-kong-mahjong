@@ -247,7 +247,7 @@ export function isWinnerHorse(tile, winnerSeat, dealerSeat) {
   return horseSeat(tile, dealerSeat) === winnerSeat;
 }
 
-/** 食糊後喺牌牆尾翻 1 隻獎馬。牆空就無馬。 */
+/** 只有自摸先會喺牌牆尾翻 1 隻獎馬。牆空就無馬。點炮同搶槓胡唔翻馬。 */
 export function flipHorseFromWall(state) {
   if (!state.wall || !state.wall.length) return null;
   const tile = state.wall[state.wall.length - 1];
@@ -269,10 +269,10 @@ export function paoMaZaiPayUnit(horseHit, baseScore = PAOMAZI_BASE) {
 }
 
 /**
- * 跑馬仔計分。
- * 不中馬：自摸三家各畀 10（共收 30）；點炮出銃者一家畀 10。
- * 中馬：每份 20；自摸三家各畀 20（共收 60），點炮出銃者一家畀 20。
- * 搶槓胡：開槓者包三家（連獎馬），即一份 × 3 由開槓者一人畀。
+ * 跑馬仔計分。只有自摸先會翻獎馬（中馬每份 20，唔中每份 10）。
+ * 自摸不中馬：三家各畀 10（共收 30）；自摸中馬：三家各畀 20（共收 60）。
+ * 點炮：出銃者畀底分 10，無獎馬。
+ * 搶槓胡：開槓者包三家共 30，無獎馬。
  */
 export function calculatePaoMaZaiScore({ horseHit = false, isSelfDraw = false, isRobKong = false, baseScore = PAOMAZI_BASE } = {}) {
   const unit = paoMaZaiPayUnit(horseHit, baseScore);
@@ -1325,7 +1325,7 @@ function applyPaoMaZaiWin(state, seat, isSelfDraw, rob) {
   if (!checkPaoMaZaiWin(state.hands[seat], state.melds[seat])) {
     return { ok: false, reason: "未食到" };
   }
-  const horseTile = flipHorseFromWall(state);
+  const horseTile = isSelfDraw ? flipHorseFromWall(state) : null;
   const horseHit = !!(horseTile && isWinnerHorse(horseTile, seat, state.dealerSeat));
   const scored = calculatePaoMaZaiScore({
     horseHit,
@@ -1341,7 +1341,7 @@ function applyPaoMaZaiWin(state, seat, isSelfDraw, rob) {
   deltas.forEach((delta, index) => {
     state.scores[index] += delta;
   });
-  const horseLabel = horseTile ? tileLabel(horseTile) : "無（牌牆已空）";
+  const horseLabel = horseTile ? tileLabel(horseTile) : (isSelfDraw ? "無（牌牆已空）" : "");
   const breakdown = [
     { name: "基本分", points: scored.baseScore, note: `底分 ${scored.baseScore} 分` },
   ];
@@ -1363,7 +1363,7 @@ function applyPaoMaZaiWin(state, seat, isSelfDraw, rob) {
     winnerSeat: seat,
     isSelfDraw,
     isRobKong: rob,
-    patternName: horseHit ? "推倒胡 · 中馬" : "推倒胡 · 唔中馬",
+    patternName: (isSelfDraw && horseTile) ? (horseHit ? "推倒胡 · 中馬" : "推倒胡 · 唔中馬") : "推倒胡",
     breakdown,
     rawFan: 0,
     scoredFan: 0,
