@@ -19,5 +19,6 @@
 ## 畫面
 - 大廳／標題背景：assets/ui/lobby-manga.png
 - 對局氣氛桌布：assets/ui/table-overhead.png（略斜俯視，只做背景；牌要喺較平坦嘅 CSS 牌區擺，唔好強行透視變形每隻牌）
+- 出牌提示橫額：assets/ui/discard-prompt.png（t172「到你出牌了！」，去咗米色底、帶 alpha；只喺輪到本機玩家出牌時顯示喺場中央）
 
 參考圖（唔好喺遊戲入面引用）：assets/ui/ref-tiles/

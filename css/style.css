@@ -1484,6 +1484,52 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 }
 .draw-banner[hidden] { display: none !important; }
 
+/* t172：輪到本機玩家出牌時，場中央顯示「到你出牌了！」橫額。
+   放喺 .center 內用絕對定位，pointer-events: none，唔擋手牌點擊。
+   z-index 9：高於最新出牌黃框（8）同風圈／河牌，低於手牌操作台（10）。
+   預設居中；若同時有黃框，.is-above-tile 將橫額上移，兩者都睇得清。 */
+.discard-prompt {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 9;
+  pointer-events: none;
+  margin: 0;
+  width: min(420px, 86%);
+  line-height: 0;
+}
+.discard-prompt[hidden] { display: none !important; }
+.discard-prompt.is-above-tile {
+  top: 30%;
+}
+.discard-prompt img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+@media (max-width: 900px) {
+  .discard-prompt { width: min(360px, 92%); }
+}
+@media (max-width: 600px) {
+  .discard-prompt { width: min(320px, 94%); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  /* 矮橫屏：橫額收細並略為上移，避免伸出絨布或靠近手牌操作台 */
+  .discard-prompt {
+    width: min(280px, 64%);
+    top: 42%;
+  }
+  .discard-prompt.is-above-tile {
+    top: 24%;
+  }
+}
+
 /* t151：流局先公開四家閉口手牌。對家牌位翻開時略為縮小以免遮住風位同枱中心。 */
 .backs.is-open {
   z-index: 6;

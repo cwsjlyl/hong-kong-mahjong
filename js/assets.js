@@ -7,6 +7,8 @@ export const UI_ASSETS = {
   tableBg: "assets/ui/table-overhead.png",
   // 大廳標題圖：由 gemini-art/title-logo.png 複製為 title-logo.png。未到檔時大廳會顯示文字「放左工，開枱啦！」。
   titleLogo: "assets/ui/title-logo.png",
+  // t172：輪到本機玩家出牌時場中央顯示嘅橫額（去咗米色底，帶 alpha）。
+  discardPrompt: "assets/ui/discard-prompt.png",
 };
 
 /** 上／碰／開槓／食糊／自摸 漫畫氣泡。來源 gemini-art/bubble-*.png，未到檔時用文字氣球。 */
@@ -130,6 +132,7 @@ export function getAllPreloadUrls() {
     UI_ASSETS.lobbyBg,
     UI_ASSETS.tableBg,
     UI_ASSETS.titleLogo,
+    UI_ASSETS.discardPrompt,
     TILE_BACK_SRC,
     ...Object.values(TILE_ASSET_MAP),
     ...Object.values(BUBBLE_ASSETS),
