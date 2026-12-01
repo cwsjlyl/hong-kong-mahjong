@@ -257,6 +257,37 @@ header.topbar {
   font-size: 11px;
 }
 
+/* t163：局中資料搬到左上角，取代品牌「發」同標題；只喺 #screen-game 顯示時出現 */
+.game-hud {
+  display: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  row-gap: 1px;
+  padding-right: 8px;
+  line-height: 1.3;
+}
+body.in-game .brand {
+  display: none;
+}
+body.in-game .game-hud {
+  display: flex;
+}
+.game-hud strong {
+  font-family: var(--font-serif);
+  color: var(--gold-bright);
+  font-size: clamp(13px, 1.9vw, 17px);
+  letter-spacing: 1px;
+  font-weight: 900;
+}
+.game-hud span {
+  color: #f3e6c8;
+  font-size: clamp(11px, 1.55vw, 13px);
+  font-weight: 700;
+}
+
 .header-controls {
   display: flex;
   align-items: center;
@@ -1951,6 +1982,9 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 @media (max-width: 640px) {
   header { padding: 6px 8px; }
   .brand p, #db-status-text { display: none; }
+  .game-hud { column-gap: 8px; padding-right: 6px; }
+  .game-hud strong { font-size: 13px; }
+  .game-hud span { font-size: 11px; }
   .lobby-hero { margin-bottom: 8px; }
   .hero-title-logo { max-height: 120px; max-width: min(520px, 94vw); }
   .hero-title-fallback { font-size: clamp(22px, 8vw, 30px); }
@@ -2006,6 +2040,9 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 @media (max-height: 520px) and (orientation: landscape) {
   header { padding: 4px 8px; }
   .brand-logo { display: none; }
+  .game-hud { column-gap: 8px; padding-right: 6px; }
+  .game-hud strong { font-size: 12px; }
+  .game-hud span { font-size: 11px; }
   /* 矮橫向：收起橫幅，改兩欄，開始掣同頭像同一屏睇到 */
   .lobby-hero,
   .lobby-decor-lantern { display: none; }
@@ -2046,7 +2083,6 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   #card-p0 { width: 108px; }
   .table-center { min-height: 0; width: min(220px, 72%); padding: 4px 6px; gap: 2px; }
   .table-center strong { font-size: 15px; }
-  #dealer-label { display: none; }
   .die { width: 22px; height: 22px; }
   .my-hand .tile {
     width: 30px;
@@ -2299,6 +2335,11 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 /* t138：收起枱中起糊／封頂一行，資訊板改薄徽章，河牌永遠疊喺板之上，唔好再遮牌 */
 .table-center #rules-label {
   display: none !important;
+}
+
+/* t163：風圈／莊家／牌牆已搬上左上角，資訊盤只剩骰子、流局橫額同提示；全空就收起，唔擋中央黃框 */
+.table-center.is-bare {
+  display: none;
 }
 
 .table-center {

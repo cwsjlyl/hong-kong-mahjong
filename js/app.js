@@ -106,6 +106,7 @@ const ui = {
 function show(id) {
   document.querySelectorAll(".screen").forEach((node) => node.classList.remove("active"));
   $(id).classList.add("active");
+  document.body.classList.toggle("in-game", id === "screen-game");
 }
 function openModal(id) { $(id).classList.add("active"); }
 function closeModal(id) { $(id).classList.remove("active"); }
@@ -506,6 +507,43 @@ function setDiceShown(shown) {
   }
   if (center) center.classList.toggle("dice-settled", !shown);
   if (plate) plate.classList.toggle("dice-settled", !shown);
+  syncTableCenterBare();
+}
+
+function turnHudText(view) {
+  if (!view) return "";
+  if (view.phase === "settlement") {
+    return view.settlement && view.settlement.kind === "draw" ? "流局" : "計緊分";
+  }
+  if (view.phase === "claim" || view.phase === "rob") {
+    const from = (view.claim && view.claim.fromSeat != null)
+      ? view.claim.fromSeat
+      : (view.lastDiscard && view.lastDiscard.seat);
+    const who = from != null && ui.players[from] ? ui.players[from].name : "";
+    return who ? `等食牌（${who} 剛出牌）` : "等食牌";
+  }
+  if (view.phase === "dice") return "擲緊骰";
+  const player = ui.players[view.currentTurn];
+  const name = player && player.name ? player.name : "";
+  return name ? `到 ${name} 出牌` : "到呢位出牌";
+}
+
+function syncTableCenterBare() {
+  const plate = document.querySelector("#screen-game .table-center");
+  if (!plate) return;
+  const hint = $("hint");
+  const wrap = $("latest-discard-wrap");
+  // 中央黃框會蓋住枱中提示；食牌說明已喺操作台／左上角，唔好留半截字喺牌下面。
+  if (hint && wrap && !wrap.hidden) {
+    hint.textContent = "";
+    hint.hidden = true;
+  }
+  const banner = $("draw-banner");
+  const dice = $("dice");
+  const hasHint = !!(hint && hint.textContent && !hint.hidden);
+  const hasBanner = !!(banner && !banner.hidden);
+  const hasDice = !!(dice && !dice.hidden && !dice.classList.contains("is-away"));
+  plate.classList.toggle("is-bare", !hasHint && !hasBanner && !hasDice);
 }
 
 function scheduleDiceHide() {
@@ -592,6 +630,7 @@ function renderDrawBanner(view) {
     && ui.drawRevealDone && !ui.drawBannerDone
   );
   banner.hidden = !show;
+  syncTableCenterBare();
 }
 
 function setDrawRevealClass(on) {
@@ -714,6 +753,8 @@ function renderBoard(view) {
   const dealer = ui.players[view.dealerSeat];
   $("dealer-label").textContent = `莊家 ${dealer ? dealer.name : ""}`;
   $("tiles-label").textContent = `牌牆 ${view.tilesLeft} 隻`;
+  const turnLabel = $("turn-label");
+  if (turnLabel) turnLabel.textContent = turnHudText(view);
   // 枱中唔再顯示起糊／封頂或跑馬仔規則字；大廳同等待室設定仍然保留。
   const rulesLabel = $("rules-label");
   if (rulesLabel) {
@@ -810,15 +851,17 @@ function renderBoard(view) {
       hint.textContent = secs != null ? `有得食牌呀！快啲諗，仲有 ${secs} 秒` : "有得食牌呀！快啲諗清楚";
     }
   } else if (isAiDiscardRevealPending() && lastDiscardIsAi(view, ui.players)) hint.textContent = "電腦出牌，睇清楚黃框";
-  else if (view.currentTurn === ui.mySeat && view.phase === "discard") hint.textContent = view.selfActions.winBlocked ? `仲未夠番呀（${view.selfActions.totalFan}番）` : "到你出牌啦";
+  else if (view.currentTurn === ui.mySeat && view.phase === "discard") hint.textContent = view.selfActions.winBlocked ? `仲未夠番呀（${view.selfActions.totalFan}番）` : "";
   else if ((view.phase === "claim" || view.phase === "rob") && claimSecondsLeft() != null) hint.textContent = `等緊大家諗清楚，仲有 ${claimSecondsLeft()} 秒`;
-  else hint.textContent = "等緊其他人喎";
+  else hint.textContent = "";
   const payout = (view.log || []).slice().reverse().find((ev) => ev.type === "kong_payout");
   if (payout && payout.note && view.phase !== "settlement") {
     if (!view.claim && !(view.currentTurn === ui.mySeat && view.phase === "discard")) {
       hint.textContent = payout.note;
     }
   }
+  if (hint) hint.hidden = !hint.textContent;
+  syncTableCenterBare();
 }
 
 function handTile(tile, clickable) {
@@ -1082,7 +1125,9 @@ function updateClaimTimerLabel() {
     } else {
       hint.textContent = `等緊大家諗清楚，仲有 ${secs} 秒`;
     }
+    hint.hidden = !hint.textContent;
   }
+  syncTableCenterBare();
 }
 
 function onClaimThinkMore() {
@@ -1758,7 +1803,7 @@ function showSettlement(settlement) {
   const horseBox = $("score-horse");
   if (horseBox) {
     horseBox.replaceChildren();
-    if (!draw && pao) {
+    if (!draw && pao && settlement.isSelfDraw) {
       horseBox.classList.remove("hidden");
       const lab = document.createElement("span");
       lab.className = "horse-label";
@@ -1819,7 +1864,7 @@ function renderWaiting() {
   $("wait-code").textContent = ui.roomCode || "單機";
   if (ui.variant === "paomazi") {
     const mode = ui.winMode === "selfdraw" ? "只能自摸" : "點炮／自摸皆可";
-    $("wait-rules").textContent = `大陸麻雀（跑馬仔）· ${mode} · 獎馬 1 隻 · 底分 10 分 · 電腦${ui.aiLevel}`;
+    $("wait-rules").textContent = `大陸麻雀（跑馬仔）· ${mode} · 自摸先翻獎馬 · 底分 10 分 · 電腦${ui.aiLevel}`;
   } else {
     $("wait-rules").textContent = `起糊 ${ui.minFan} 番 · 封頂 ${ui.maxFan} 番 · 花牌${ui.includeFlowers ? "開" : "關"} · 全統 · 電腦${ui.aiLevel}`;
   }
@@ -2670,6 +2715,23 @@ async function boot() {
       });
       const view = currentView();
       if (view) renderBoard(view);
+    },
+    gameHud() {
+      const hud = $("game-hud");
+      const brand = document.querySelector(".brand");
+      const title = document.querySelector(".brand-titles h1");
+      return {
+        inGame: document.body.classList.contains("in-game"),
+        hudDisplay: hud ? getComputedStyle(hud).display : "missing",
+        brandDisplay: brand ? getComputedStyle(brand).display : "missing",
+        title: title ? title.textContent : "",
+        round: ($("round-label") && $("round-label").textContent) || "",
+        dealer: ($("dealer-label") && $("dealer-label").textContent) || "",
+        turn: ($("turn-label") && $("turn-label").textContent) || "",
+        tiles: ($("tiles-label") && $("tiles-label").textContent) || "",
+        inTopbar: !!(hud && hud.closest("header.topbar")),
+        labelsInTableCenter: !!(document.querySelector(".table-center #round-label, .table-center #dealer-label, .table-center #tiles-label, .table-center #turn-label")),
+      };
     },
     hideDice() { setDiceShown(false); },
     plantKongPayout() {
