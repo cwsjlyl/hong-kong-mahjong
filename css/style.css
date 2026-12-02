@@ -20,6 +20,12 @@
   --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.65);
   --font-sans: "Noto Sans TC", "PingFang HK", "Microsoft JhengHei", sans-serif;
   --font-serif: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+  /* t190：iPhone 主畫面 web app（standalone + black-translucent）用系統 safe-area；
+     測試可覆寫呢四個變數。Safari／桌面 env() 為 0 時唔會多出空白。 */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
 }
 
 * {
@@ -71,7 +77,7 @@ img {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: max(20px, var(--safe-top, 0px)) max(20px, var(--safe-right, 0px)) max(20px, var(--safe-bottom, 0px)) max(20px, var(--safe-left, 0px));
   background:
     radial-gradient(circle at 50% 35%, rgba(183, 28, 28, 0.42), transparent 60%),
     linear-gradient(180deg, #1d0c07 0%, #0d1f15 100%);
@@ -190,8 +196,10 @@ img {
   background: linear-gradient(180deg, var(--gold), transparent);
 }
 
-.lantern-left, .lobby-decor-lantern.left { left: 24px; }
-.lantern-right, .lobby-decor-lantern.right { right: 24px; animation-delay: -1.8s; }
+.lantern-left, .lobby-decor-lantern.left { left: max(24px, var(--safe-left, 0px)); }
+.lantern-right, .lobby-decor-lantern.right { right: max(24px, var(--safe-right, 0px)); animation-delay: -1.8s; }
+/* 預載畫面燈籠喺全屏 fixed 層，要避開状態列；大廳燈籠喺頂欄之下，唔再加 top inset */
+.lantern { top: calc(12px + var(--safe-top, 0px)); }
 
 @keyframes lanternSway {
   0%, 100% { transform: rotate(-3deg); }
@@ -205,7 +213,7 @@ header.topbar {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px max(14px, env(safe-area-inset-right)) 6px max(14px, env(safe-area-inset-left));
+  padding: calc(6px + var(--safe-top, 0px)) max(14px, var(--safe-right, 0px)) 6px max(14px, var(--safe-left, 0px));
   background: linear-gradient(90deg, #3b170b 0%, #240f08 50%, #3b170b 100%);
   border-bottom: 2px solid var(--gold);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
@@ -434,7 +442,7 @@ main {
 .lobby-wrap {
   max-width: 1100px;
   margin: 0 auto;
-  padding: 14px max(16px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  padding: 14px max(16px, var(--safe-right, 0px)) calc(24px + var(--safe-bottom, 0px)) max(16px, var(--safe-left, 0px));
 }
 
 .lobby-hero {
@@ -850,7 +858,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 .waiting {
   max-width: 920px;
   margin: 0 auto;
-  padding: 20px 16px;
+  padding: 20px max(16px, var(--safe-right, 0px)) calc(20px + var(--safe-bottom, 0px)) max(16px, var(--safe-left, 0px));
 }
 
 .gold-code {
@@ -949,7 +957,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 .felt {
   flex: 1;
   min-height: 0;
-  margin: 6px 10px 4px;
+  margin: 6px max(10px, var(--safe-right, 0px)) 4px max(10px, var(--safe-left, 0px));
   display: grid;
   grid-template-columns: minmax(82px, 112px) minmax(0, 1fr) minmax(82px, 112px);
   grid-template-rows: auto minmax(150px, 1fr);
@@ -1561,7 +1569,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
     linear-gradient(180deg, rgba(58, 25, 12, 0.96) 0%, rgba(30, 12, 6, 0.98) 100%);
   border-top: 3px solid var(--gold);
   box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.6);
-  padding: 6px max(10px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  padding: 6px max(10px, var(--safe-right, 0px)) calc(8px + var(--safe-bottom, 0px)) max(10px, var(--safe-left, 0px));
   display: flex;
   flex-direction: row;
   align-items: flex-end;
@@ -1834,7 +1842,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: max(16px, var(--safe-top, 0px)) max(16px, var(--safe-right, 0px)) max(16px, var(--safe-bottom, 0px)) max(16px, var(--safe-left, 0px));
   background: rgba(8, 4, 2, 0.78);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
@@ -1972,7 +1980,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 @media (min-width: 901px) and (max-height: 850px) {
   .hero-title-logo { max-height: 148px; }
   .lobby-hero { margin-bottom: 8px; }
-  .lobby-wrap { padding-top: 8px; padding-bottom: 12px; }
+  .lobby-wrap { padding-top: 8px; padding-bottom: calc(12px + var(--safe-bottom, 0px)); }
   .ornate-panel { padding: 12px; }
   #screen-lobby #btn-quick.btn-frame-quick { min-height: 72px; padding: 16px 50px 18px; }
   #screen-lobby #btn-create.btn-frame-create { min-height: 62px; padding: 12px 64px 14px; }
@@ -2002,7 +2010,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   .felt {
     grid-template-columns: 72px minmax(0, 1fr) 72px;
     border-width: 6px;
-    margin: 4px 8px;
+    margin: 4px max(8px, var(--safe-right, 0px)) 4px max(8px, var(--safe-left, 0px));
   }
   /* 直向 iPad：玩家資料改置頂，手牌用滿闊度，14 隻一排睇晒 */
   .hand-dock {
@@ -2043,7 +2051,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
     grid-template-columns: 52px minmax(0, 1fr) 52px;
     border-width: 5px;
     padding: 4px;
-    margin: 4px 6px;
+    margin: 4px max(6px, var(--safe-right, 0px)) 4px max(6px, var(--safe-left, 0px));
   }
   .hand-dock {
     flex-direction: column;
@@ -2108,7 +2116,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   #wait-ai-level .ai-level-btn { min-height: 34px; min-width: 68px; padding: 4px 12px 5px; }
   #lobby-ai-level .ai-level-btn[data-level="雀神"],
   #wait-ai-level .ai-level-btn[data-level="雀神"] { min-height: 38px; min-width: 76px; padding: 6px 14px 7px; }
-  .lobby-wrap { padding: 6px 12px 8px; }
+  .lobby-wrap { padding: 6px max(12px, var(--safe-right, 0px)) calc(8px + var(--safe-bottom, 0px)) max(12px, var(--safe-left, 0px)); }
   .compact-note { display: none; }
   .lobby-cta-group { gap: 6px; margin-top: 2px; }
   .check { margin: 4px 0; }
@@ -2116,7 +2124,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   input[type="text"], input[type="password"], select { min-height: 34px; padding: 5px 10px; }
   .join-row .btn { min-height: 34px; padding: 4px 10px; }
   .felt {
-    margin: 4px;
+    margin: 4px max(4px, var(--safe-right, 0px)) 4px max(4px, var(--safe-left, 0px));
     border-width: 5px;
     grid-template-rows: auto minmax(120px, 1fr);
   }
