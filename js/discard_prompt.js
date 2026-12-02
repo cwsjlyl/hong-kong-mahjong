@@ -21,7 +21,7 @@ export function isLocalDiscardTurn(view, options = {}) {
 
 /**
  * 按視圖顯示或隱藏 #discard-prompt。
- * 若中央同時有「最新出牌」黃框，加上 is-above-tile，令橫額貼喺黃框上方。
+ * 若中央同時有「最新出牌」紅框，加上 is-above-tile，令橫額貼喺紅框上方。
  * @returns {boolean} 而家係咪顯示緊
  */
 export function syncDiscardPrompt(view, options = {}) {

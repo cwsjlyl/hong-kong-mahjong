@@ -107,7 +107,7 @@
           <div class="panel ornate-panel">
             <div class="panel-head">
               <h2>開枱設定</h2>
-              <span class="rule-pill" id="rule-pill">全統計分</span>
+              <span class="rule-pill" id="rule-pill">全銃制</span>
             </div>
 
             <div class="ai-level-field" id="lobby-variant">
@@ -144,6 +144,15 @@
                 <input id="include-flowers" type="checkbox">
                 <span>啟用春夏秋冬梅蘭菊竹花牌（預設關閉）</span>
               </label>
+
+              <div class="ai-level-field" id="lobby-chong-mode">
+                <label>銃制</label>
+                <div class="ai-level-row" role="group" aria-label="銃制">
+                  <button type="button" class="chong-mode-btn selected" data-chong-mode="full">全銃制</button>
+                  <button type="button" class="chong-mode-btn" data-chong-mode="half">半銃制</button>
+                </div>
+                <p class="note compact-note">二五雞辣辣上。全銃制由出銃者一人付齊贏家應得嘅分；半銃制出銃者付雙份，其餘兩家各付單份。自摸兩種都係三家各付雙份。</p>
+              </div>
             </div>
 
             <div id="paomazi-rules" hidden>
@@ -259,12 +268,12 @@
           <div class="table-center">
             <span id="rules-label" hidden></span>
             <div class="dice" id="dice"></div>
-            <div id="latest-discard-wrap" class="latest-discard-wrap" hidden>
-              <span class="latest-discard-label">最新出牌</span>
-              <div id="latest-discard" class="latest-discard-frame"></div>
-            </div>
             <div id="draw-banner" class="draw-banner" hidden>流局</div>
             <span class="hint" id="hint"></span>
+          </div>
+          <div id="latest-discard-wrap" class="latest-discard-wrap" hidden>
+            <span class="latest-discard-label">最新出牌</span>
+            <div id="latest-discard" class="latest-discard-frame"></div>
           </div>
           <div id="discard-prompt" class="discard-prompt" hidden aria-hidden="true">
             <img src="assets/ui/discard-prompt.png" alt="到你出牌了！" draggable="false">

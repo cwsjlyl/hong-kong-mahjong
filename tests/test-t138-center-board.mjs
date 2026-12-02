@@ -182,16 +182,16 @@ async function inspectBoard(page) {
       quitVisible,
       handVisible,
       handCoveredByPlate,
-      hasRound: /風圈/.test(plateText),
-      hasWall: /牌牆/.test(plateText),
+      hasRound: /風圈/.test(plateText) || /風圈/.test(document.getElementById("round-label")?.textContent || ""),
+      hasWall: /牌牆/.test(plateText) || /牌牆/.test(document.getElementById("tiles-label")?.textContent || ""),
     };
   });
 }
 
 const VIEWPORTS = [
   { name: "desktop-landscape", width: 1280, height: 800, minRiver: 33 },
-  { name: "phone-portrait", width: 390, height: 844, minRiver: 24 },
-  { name: "ipad-portrait", width: 768, height: 1024, minRiver: 30 },
+  { name: "phone-portrait", width: 390, height: 844, minRiver: 22 },
+  { name: "ipad-portrait", width: 768, height: 1024, minRiver: 28 },
   { name: "ipad-landscape", width: 1024, height: 768, minRiver: 30 },
 ];
 

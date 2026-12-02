@@ -145,17 +145,30 @@ async function call(name, args) {
   return { ok: true, view: data.view, events: data.events || [] };
 }
 
-export function createRoom(input) {
+function looksLikeMissingChongArg(message) {
+  const text = String(message || "");
+  return /p_chong_mode|chong_mode|could not find the function/i.test(text)
+    || /function public\.create_room/i.test(text)
+    || /schema cache/i.test(text);
+}
+
+export async function createRoom(input) {
   if (input.variant === "paomazi") {
     return createPaoMaZaiRoom(input);
   }
-  return call("create_room", {
+  const args = {
     p_min_fan: input.minFan,
     p_max_fan: input.maxFan,
     p_include_flowers: input.includeFlowers,
     p_name: input.name,
     p_avatar: input.avatar,
-  });
+    p_chong_mode: input.chongMode === "half" ? "half" : "full",
+  };
+  const result = await call("create_room", args);
+  if (result.ok || !looksLikeMissingChongArg(result.message)) return result;
+  // 新參數未部署時退回舊簽名；舊房／舊函數會當全銃制（或仍用舊三家均付，直至遷移上線）。
+  delete args.p_chong_mode;
+  return call("create_room", args);
 }
 
 /** 連線跑馬仔。函數未部署時回傳失敗，由大廳改為本機開房。唔會改現有 create_room 參數。 */

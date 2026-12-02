@@ -96,6 +96,25 @@ export function applyDiscardEvent(view, event) {
   display.currentTurn = seat;
   display.claim = null;
   display.selfActions = { ...(display.selfActions || {}), canDiscard: false };
+  display.drawnTileId = null;
+  if (Array.isArray(display.handCounts) && display.handCounts[seat] != null) {
+    const counts = display.handCounts.slice();
+    counts[seat] = Math.max(0, Number(counts[seat]) - 1);
+    display.handCounts = counts;
+  }
+  // 打出當下就要對手牌移除該牌（自己出牌／連線播片中途畫面都一樣）。
+  const viewer = display.mySeat;
+  if (viewer === seat && Array.isArray(display.myHand) && display.myHand.length) {
+    const idx = display.myHand.findIndex((item) => {
+      if (item && tile && typeof tile === "object" && item.id != null && tile.id != null) {
+        return item.id === tile.id;
+      }
+      return tileCodeOf(item) === tileCodeOf(tile);
+    });
+    if (idx >= 0) {
+      display.myHand = display.myHand.slice(0, idx).concat(display.myHand.slice(idx + 1));
+    }
+  }
   return display;
 }
 

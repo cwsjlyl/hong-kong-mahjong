@@ -791,7 +791,8 @@ language sql
 immutable
 set search_path = pg_catalog, pg_temp
 as $$
-  select greatest(0, coalesce(cardinality(st.wall), 0) - st.dead_reserve);
+  -- t207：牌牆可摸隻數＝牆內實際剩餘，唔再扣 14 隻死牆。
+  select greatest(0, coalesce(cardinality(st.wall), 0));
 $$;
 
 create or replace function mj_private.pull_tile(st mj_private.game_states, from_back boolean)
@@ -2224,7 +2225,7 @@ begin
     end loop;
   end loop;
   st.wall := wall;
-  st.dead_reserve := 14;
+  st.dead_reserve := 0;
   st.hands := hands;
   st.melds := '[[],[],[],[]]'::jsonb;
   st.rivers := '[[],[],[],[]]'::jsonb;

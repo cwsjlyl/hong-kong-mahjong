@@ -1,5 +1,5 @@
 /**
- * 港式麻雀引擎（全統、可調番表）
+ * 港式麻雀引擎（二五雞辣辣上、全銃／半銃、可調番表）
  *
  * 牌面代碼：
  *   1w–9w 萬、1t–9t 筒、1s–9s 索
@@ -41,15 +41,45 @@ export const FAN_TABLE = {
 };
 
 /**
- * 全統計分可調常數。公式見 calculateScore。
- * 自摸同莊家預設倍數係 1：兩者已經喺番數表各 +1 番，
- * 呢度再乘會變成雙重計算。想改成「自摸每家再加倍」只改下面兩個數。
+ * 計分常數。香港麻雀用二五雞辣辣上（見 fanUnit／calculateScore），
+ * 唔再用 BASE_UNIT × 2^番 作為每家付款。自摸同莊家已經喺番數表各 +1 番，
+ * 唔好再乘 SELF_DRAW_MULTIPLIER。跑馬仔仍然用 PAOMAZI_BASE，不受呢度影響。
  */
 export const SCORE_TUNING = {
   BASE_UNIT: 10,
   SELF_DRAW_MULTIPLIER: 1,
   DEALER_MULTIPLIER: 1,
 };
+
+/** 全銃制：出銃者一人付齊贏家應得嘅分。 */
+export const CHONG_FULL = "full";
+/** 半銃制：出銃者付雙份，其餘兩家各付單份。 */
+export const CHONG_HALF = "half";
+/** 二五雞 0 番單份（分）。維基「元」×10，即 0.25 元 = 2.5 分。 */
+export const FAN_UNIT_BASE = 2.5;
+/** 畫面 1 元 = 10 分，避免多數金額出現毫子；零番可以係 2.5 分。 */
+export const YUAN_IN_POINTS = 10;
+
+export function normalizeChongMode(mode) {
+  return mode === CHONG_HALF || mode === "半銃" || mode === "半銃制" ? CHONG_HALF : CHONG_FULL;
+}
+
+export function chongModeLabel(mode) {
+  return normalizeChongMode(mode) === CHONG_HALF ? "半銃制" : "全銃制";
+}
+
+/** 把分數顯示成最多一位小數（2.5 分），整數唔加小數點。 */
+export function formatScore(value) {
+  const n = Math.round(Number(value) * 10) / 10;
+  if (!Number.isFinite(n)) return "0";
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+/** 二五雞辣辣上單份 U（分）：0番 2.5，之後每番 ×2。 */
+export function fanUnit(scoredFan) {
+  const fan = Math.max(0, scoredFan | 0);
+  return FAN_UNIT_BASE * (2 ** fan);
+}
 
 const SUIT_ORDER = { w: 1, t: 2, s: 3, wind: 4, dragon: 5, flower: 6 };
 const WIND_ORDER = { E: 1, S: 2, W: 3, N: 4 };
@@ -187,10 +217,11 @@ export function dealHands(wall) {
 }
 
 /**
- * 牌牆尾 14 隻係嶺上／死牆，普通摸牌唔摸佢。
- * 槓同花牌補牌先由牆尾抽，同時將死牆保留數減 1。
+ * 不再預留 14／16 隻死牆。牌牆顯示同可摸隻數＝牆內實際剩餘，
+ * 開槓／補花仍可由牆尾抽，但唔另設一堆摸唔完嘅死牌。
+ * 流局要等牌牆全部摸完（0 隻）先算。
  */
-export const DEAD_WALL = 14;
+export const DEAD_WALL = 0;
 
 export const VARIANT_HK = "hk";
 export const VARIANT_PAOMAZI = "paomazi";
@@ -219,6 +250,7 @@ export function normalizeRules(rules = {}) {
     maxFan: Number.isFinite(rules.maxFan) ? rules.maxFan : 8,
     includeFlowers: !!rules.includeFlowers,
     winMode: "both",
+    chongMode: normalizeChongMode(rules.chongMode),
     baseScore: SCORE_TUNING.BASE_UNIT,
   };
 }
@@ -599,13 +631,13 @@ function scoreComposition(composition, openMelds, ctx) {
     pushFan(breakdown, "自摸", FAN_TABLE.自摸, "自己摸入食糊。");
   }
   if (ctx.isDealer) {
-    pushFan(breakdown, "莊家", FAN_TABLE.莊家, "食糊嘅人係莊。全統之下三家仍然付同樣分數；如果想改成付分加倍，改 SCORE_TUNING.DEALER_MULTIPLIER，並可將呢項番數改 0。");
+    pushFan(breakdown, "莊家", FAN_TABLE.莊家, "食糊嘅人係莊。莊家已經加呢 1 番再入二五雞表，唔好再另加倍數。如果想改成付分再加倍，先改 SCORE_TUNING.DEALER_MULTIPLIER，並可將呢項番數改 0。");
   }
   if (ctx.isKongDraw && ctx.isSelfDraw) {
     pushFan(breakdown, "槓上自摸", FAN_TABLE.槓上自摸, "開槓補牌之後用嗰隻補牌自摸。");
   }
   if (ctx.isRobKong) {
-    pushFan(breakdown, "搶槓", FAN_TABLE.搶槓, "人家加槓未補牌，用嗰隻槓牌食糊。當作出銃，唔計自摸。全統仍然係三家一齊付。");
+    pushFan(breakdown, "搶槓", FAN_TABLE.搶槓, "人家加槓未補牌，用嗰隻槓牌食糊。當作出銃，唔計自摸。開槓者包三家，付自摸總額 6 份。");
   }
   if (ctx.isLastLiveTile && ctx.isSelfDraw) {
     pushFan(breakdown, "海底撈月", FAN_TABLE.海底撈月, "摸最後一隻牌牆活牌自摸。");
@@ -737,20 +769,16 @@ export function calculateFan(ctx) {
 }
 
 /**
- * 全統計分。
+ * 香港麻雀二五雞辣辣上計分（畫面用「分」，1 元 = 10 分）。
  *
- * 明星三缺一呢類「全統」同「出銃獨付」唔同：
- * 無論食出嚟定自摸，其餘三家都付同一個基數，勝家收三家嘅總和。
- * 出銃嗰位唔會額外多付。
- *
- *   scoredFan = min(番數, 封頂)
+ *   scoredFan = min(番數, 封頂)；已包括自摸／搶槓／莊家等加番。
  *   若番數 < 起糊番數，legal = false，呼叫方要禁用食糊掣並顯示「未夠番」。
- *   呢度唔會偷偷把番數抬高去湊夠起糊。
- *   base = BASE_UNIT × 2^scoredFan     （0 番 = 1 倍底）
- *   每家付 = base × 自摸倍數 × 莊家倍數
- *   勝家 = 每家付 × 3
+ *   單份 U = FAN_UNIT_BASE × 2^scoredFan   （0 番 = 2.5 分，可以有一位小數）
+ *   唔會再乘 SELF_DRAW_MULTIPLIER：自摸已經 +1 番再查表，之後用雙份／單份付款。
  *
- * 預設兩個倍數都係 1，因為自摸同莊家已經各計 1 番。
+ * 實際誰付幾多份由 scoreDeltas 按全銃／半銃決定。
+ * 呢度 winnerGain 只係參考：自摸／搶槓 6U，出銃 4U。
+ * payPerPlayer 等於單份 U，方便舊測試用兩參數 scoreDeltas（三家各付 U）做正負數檢查。
  */
 export function calculateScore(fan, isSelfDraw, isDealer, rules = {}) {
   const minFan = Number.isFinite(rules.minFan) ? rules.minFan : 0;
@@ -764,6 +792,7 @@ export function calculateScore(fan, isSelfDraw, isDealer, rules = {}) {
       scoredFan: rawFan,
       capped: false,
       base: 0,
+      unit: 0,
       payPerPlayer: 0,
       winnerGain: 0,
       selfDrawMultiplier: 1,
@@ -772,26 +801,67 @@ export function calculateScore(fan, isSelfDraw, isDealer, rules = {}) {
   }
   const scoredFan = Math.min(rawFan, maxFan);
   const capped = rawFan > maxFan;
-  const selfDrawMultiplier = isSelfDraw ? SCORE_TUNING.SELF_DRAW_MULTIPLIER : 1;
-  const dealerMultiplier = isDealer ? SCORE_TUNING.DEALER_MULTIPLIER : 1;
-  const base = SCORE_TUNING.BASE_UNIT * (2 ** scoredFan);
-  const payPerPlayer = Math.round(base * selfDrawMultiplier * dealerMultiplier);
+  const unit = fanUnit(scoredFan);
   return {
     legal: true,
     reason: "",
     rawFan,
     scoredFan,
     capped,
-    base,
-    payPerPlayer,
-    winnerGain: payPerPlayer * 3,
-    selfDrawMultiplier,
-    dealerMultiplier,
+    base: unit,
+    unit,
+    payPerPlayer: unit,
+    winnerGain: isSelfDraw ? unit * 6 : unit * 4,
+    selfDrawMultiplier: 1,
+    dealerMultiplier: 1,
   };
 }
 
-export function scoreDeltas(winnerSeat, payPerPlayer) {
-  return [0, 1, 2, 3].map((seat) => (seat === winnerSeat ? payPerPlayer * 3 : -payPerPlayer));
+/**
+ * 計算四家分數增減。
+ *
+ * 兩參數呼叫（舊測試／未提供銃制資料）維持三家各付 payPerPlayer、贏家收 3 份。
+ * 提供 options 時按二五雞份數付款（payPerPlayer 當作單份 U）：
+ *   自摸：三家各付 2U，贏家收 6U（全銃／半銃相同）
+ *   搶槓：開槓者付 6U，另外兩家 0，贏家收 6U
+ *   半銃出銃：出銃者 2U，其餘各 1U，贏家 4U
+ *   全銃出銃：出銃者 4U，其餘 0，贏家 4U
+ */
+export function scoreDeltas(winnerSeat, payPerPlayer, options = {}) {
+  const unit = Number(payPerPlayer) || 0;
+  const opts = options || {};
+  const hasPaymentContext = !!(
+    opts.isSelfDraw || opts.isRobKong
+    || opts.fromSeat != null || opts.payerSeat != null
+    || opts.chongMode
+  );
+  if (!hasPaymentContext) {
+    return [0, 1, 2, 3].map((seat) => (seat === winnerSeat ? unit * 3 : -unit));
+  }
+  const mode = normalizeChongMode(opts.chongMode);
+  const from = opts.fromSeat != null ? opts.fromSeat : opts.payerSeat;
+  const deltas = [0, 0, 0, 0];
+  if (opts.isRobKong) {
+    deltas[winnerSeat] = unit * 6;
+    if (from != null && from !== winnerSeat) deltas[from] = -unit * 6;
+    return deltas;
+  }
+  if (opts.isSelfDraw) {
+    for (let seat = 0; seat < 4; seat += 1) {
+      deltas[seat] = seat === winnerSeat ? unit * 6 : -unit * 2;
+    }
+    return deltas;
+  }
+  deltas[winnerSeat] = unit * 4;
+  if (mode === CHONG_HALF) {
+    for (let seat = 0; seat < 4; seat += 1) {
+      if (seat === winnerSeat) continue;
+      deltas[seat] = seat === from ? -unit * 2 : -unit;
+    }
+  } else if (from != null && from !== winnerSeat) {
+    deltas[from] = -unit * 4;
+  }
+  return deltas;
 }
 
 function fanContext(state, seat, hand, extra) {
@@ -1095,7 +1165,7 @@ export function answerClaim(state, seat, response, opts = {}) {
     if (!ok) return { ok: false, reason: "上牌組合唔啱" };
   }
   claim.response = response;
-  // defer：等晒 6 秒考慮窗（或所有人都答咗）先一齊結算，避免下家提早摸牌。
+  // defer：等晒 20 秒考慮窗（或所有人都答咗）先一齊結算，避免下家提早摸牌。
   if (!opts.defer) resolveClaims(state);
   return { ok: true };
 }
@@ -1420,7 +1490,13 @@ function applyWin(state, seat, isSelfDraw) {
   }));
   const score = calculateScore(fan.totalFan, isSelfDraw, seat === state.dealerSeat, state.rules);
   if (!score.legal) return { ok: false, reason: "未夠番" };
-  const deltas = scoreDeltas(seat, score.payPerPlayer);
+  const payerSeat = !isSelfDraw && state.pending ? state.pending.fromSeat : null;
+  const deltas = scoreDeltas(seat, score.unit, {
+    chongMode: state.rules.chongMode,
+    isSelfDraw,
+    isRobKong: rob,
+    fromSeat: payerSeat,
+  });
   deltas.forEach((delta, index) => {
     state.scores[index] += delta;
   });
@@ -1434,8 +1510,11 @@ function applyWin(state, seat, isSelfDraw) {
     rawFan: score.rawFan,
     scoredFan: score.scoredFan,
     capped: score.capped,
-    payPerPlayer: score.payPerPlayer,
-    winnerGain: score.winnerGain,
+    unit: score.unit,
+    chongMode: normalizeChongMode(state.rules.chongMode),
+    payPerPlayer: score.unit,
+    winnerGain: deltas[seat],
+    payerSeat,
     deltas,
     scores: state.scores.slice(),
     hand: state.hands[seat].map(tileCode),
@@ -1556,12 +1635,12 @@ export function viewFor(state, viewerSeat) {
     myHand: mine.map((tile) => ({ ...tile })),
     drawnTileId: state.currentTurn === viewerSeat ? state.drawnTileId : null,
     revealedHands: revealedHandsFor(state),
-    melds: state.melds.map((list, seat) => list.map((meld) => ({
+    melds: state.melds.map((list) => list.map((meld) => ({
       type: meld.type,
       concealed: !!meld.concealed,
       added: !!meld.added,
-      // 暗槓對其他座位只係牌背；流局開牌時四家副露（包括暗槓）一齊翻開。
-      tiles: meld.concealed && seat !== viewerSeat && !isDrawSettlement(state) ? [] : meld.tiles.map((tile) => ({ ...tile })),
+      // 暗槓牌面要俾四家睇（畫面掀開三隻、合埋最右一隻）；流局先四隻都掀開。
+      tiles: meld.tiles.map((tile) => ({ ...tile })),
     }))),
     rivers: state.rivers.map((river) => river.map((tile) => ({ ...tile }))),
     flowers: state.flowers.map((list) => list.map((tile) => ({ ...tile }))),

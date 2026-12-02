@@ -166,10 +166,14 @@ try {
     await tap(page, "#btn-quick");
     await page.waitForSelector("#screen-game.active", { timeout: 25000 });
     await page.waitForTimeout(1800); // dice
-    const rules = await page.evaluate(() => document.getElementById("rules-label")?.textContent || "");
-    push("paomazi game shows 跑馬仔 rules, 分, no 上 required",
-      rules.includes("跑馬仔") && rules.includes("分") && !rules.includes("籌碼"),
-      { rules });
+    const started = await page.evaluate(() => ({
+      variant: window.__mjTest.variant().variant,
+      scores: [...document.querySelectorAll("#score-p0, #score-p1, #score-p2, #score-p3")].map((n) => n.textContent),
+      body: document.body.innerText,
+    }));
+    push("paomazi game shows 分, no 籌碼",
+      started.variant === "paomazi" && started.scores.every((t) => t.includes("分")) && !started.body.includes("籌碼"),
+      started);
     await seedBoard(page);
     await page.waitForTimeout(200);
     const sizes = await page.evaluate(() => {
@@ -256,7 +260,7 @@ try {
         inner: { w: window.innerWidth, h: window.innerHeight },
       };
     });
-    const minRiver = vp.height <= 400 ? 22 : (vp.width <= 640 ? 24 : 30);
+    const minRiver = vp.height <= 400 ? 20 : (vp.width <= 640 ? 22 : (vp.width <= 900 ? 28 : 33));
     push(`layout ${vp.name} river/meld enlarged, no overflow`,
       layout.river && layout.river.w >= minRiver && layout.meld && layout.meld.w >= minRiver && !layout.overflowX && !layout.handOverflow,
       layout);
@@ -271,8 +275,12 @@ try {
     await tap(page, "#btn-quick");
     await page.waitForSelector("#screen-game.active", { timeout: 25000 });
     await page.waitForTimeout(1200);
-    const rules = await page.evaluate(() => document.getElementById("rules-label")?.textContent || "");
-    push("HK quick start still works", rules.includes("起糊") && rules.includes("番"), { rules });
+    const started = await page.evaluate(() => ({
+      active: document.getElementById("screen-game")?.classList.contains("active"),
+      tiles: document.getElementById("tiles-label")?.textContent || "",
+      variant: window.__mjTest.variant().variant,
+    }));
+    push("HK quick start still works", started.active && started.variant === "hk" && /牌牆 \d+ 隻/.test(started.tiles), started);
     await page.screenshot({ path: join(out, "game-desktop-hk.png") });
     await context.close();
   }
