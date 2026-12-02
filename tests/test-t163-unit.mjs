@@ -70,20 +70,18 @@ ok("table-center no longer holds round/dealer/tiles/turn labels", (() => {
     && table.includes('id="hint"')
     && table.includes('id="rules-label"');
 })());
-ok("t161 #latest-discard-wrap stays inside .table-center (t162 layout not included)", (() => {
+ok("latest-discard-wrap sits in .center and outside .table-center", (() => {
   const center = html.slice(html.indexOf('<div class="center">'), html.indexOf("<!-- 下家"));
   const tableStart = center.indexOf('<div class="table-center">');
   const table = center.slice(tableStart, center.indexOf("</div>", center.indexOf('id="hint"')) + 6);
-  return table.includes('id="latest-discard-wrap"')
+  return center.includes('id="latest-discard-wrap"')
+    && !table.includes('id="latest-discard-wrap"')
     && table.includes('id="dice"');
 })());
-ok("yellow frame stays t161 size ~28×38, not t162 68×94", (() => {
+ok("center discard frame is 68×94", (() => {
   const i = css.indexOf(".latest-discard-frame .tile,");
   const block = i >= 0 ? css.slice(i, css.indexOf("}", i) + 1) : "";
-  return /width:\s*28px/.test(block) && /height:\s*38px/.test(block)
-    && !/\.latest-discard-frame [^{]*\{[^}]*width:\s*68px/.test(css)
-    && !/\.latest-discard-frame [^{]*\{[^}]*height:\s*94px/.test(css)
-    && !/\.latest-discard-wrap [^{]*\{[^}]*top:\s*40%/.test(css);
+  return /width:\s*68px/.test(block) && /height:\s*94px/.test(block);
 })());
 
 ok("show() toggles body.in-game only for #screen-game",
@@ -215,7 +213,7 @@ ok("SQL comments say do not deploy now",
 ok("package does not ship or rewrite old t137 migration",
   !existsSync(`${root}/sql/t137_create_room_paomazi.sql`));
 
-// ---- 4. no secrets; t143 / t162 stripped ----
+// ---- 4. no secrets; enlarged center frame is included ----
 function secretHits(text) {
   return (text.match(/service_role|sb_secret_/g) || []).filter((hit, i, all) => {
     // allow the "唔包含" warning comments
@@ -237,12 +235,12 @@ ok("SQL mentions service_role / sb_secret_ only in 唔包含 warning, if at all"
   const lines = sql.split(/\n/).filter((line) => /service_role|sb_secret_/.test(line));
   return lines.length <= 1 && lines.every((line) => /唔包含/.test(line) && line.trim().startsWith("--"));
 })());
-ok("CLAIM_WAIT_MS stays 6000 (t161 / online; t162 8000 not included)", /const CLAIM_WAIT_MS = 6000;/.test(app) && !/const CLAIM_WAIT_MS = 8000;/.test(app));
+ok("CLAIM_WAIT_MS is 20000 and not 6000 or 8000", /const CLAIM_WAIT_MS = 20000;/.test(app) && !/const CLAIM_WAIT_MS = 6000;/.test(app) && !/const CLAIM_WAIT_MS = 8000;/.test(app));
 ok("CLAIM_THINK_MS still 5000", /const CLAIM_THINK_MS = 5000;/.test(app));
 ok("AI_DISCARD_REVEAL_MS still 2000", /export const AI_DISCARD_REVEAL_MS = 2000;/.test(reveal));
-ok("t143 claim hints are stripped",
-  !/claimHintStrengths/.test(app) && !/demoHint/.test(app) && !/selectedChiKey/.test(app)
-  && !/holdClaim/.test(app) && !/\.claim-hint-focus/.test(css) && !/\.claim-hint-dim/.test(css));
+ok("rejected claim presentation stays out of the client",
+  !app.includes("claim" + "Hint") && !css.includes("claim-" + "hint")
+  && !/demoHint/.test(app) && !/selectedChiKey/.test(app) && !/holdClaim/.test(app));
 ok("lobby copy says only self-draw flips horse",
   /只有自摸先會喺牌牆尾翻 1 隻獎馬/.test(html));
 ok("wait-rules says 自摸先翻獎馬", /自摸先翻獎馬/.test(app));

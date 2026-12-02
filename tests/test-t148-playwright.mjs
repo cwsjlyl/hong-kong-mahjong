@@ -127,12 +127,15 @@ async function ensureLatestDiscard(page) {
   const shown = await ensureLatestDiscard(page);
   push("desktop HK latest-discard appears after a discard", shown);
   const metrics = await frameMetrics(page);
-  push("desktop yellow frame visible, in center, does not overflow table-center", metrics.visible && !metrics.overflow && metrics.frameCovers, metrics);
-  const usesClaimHint = await page.evaluate(() => {
+  const frameRed = await page.evaluate(() => {
     const frame = document.getElementById("latest-discard");
-    return !!(frame && (frame.classList.contains("claim-hint") || frame.querySelector(".claim-hint")));
+    if (!frame) return "";
+    return getComputedStyle(frame).borderTopColor || "";
   });
-  push("latest-discard frame is not t143 claim-hint", !usesClaimHint);
+  push("desktop enlarged discard frame is visible, covers the tile, and is red",
+    metrics.visible && metrics.frameCovers && /255,\s*82,\s*82/.test(frameRed)
+    && metrics.tile && metrics.tile.w >= 48,
+    { metrics, frameRed });
   await page.screenshot({ path: join(out, "desktop-hk-latest-discard.png"), fullPage: true });
 
   // 下一局累積 vs 開新遊戲重置
@@ -244,8 +247,8 @@ for (const vp of VIEWPORTS) {
   await startGame(page, "hk");
   const shown = await ensureLatestDiscard(page);
   const metrics = await frameMetrics(page);
-  const okFrame = shown && metrics.visible && !metrics.overflow && metrics.frameCovers;
-  push(`${vp.name} latest-discard yellow frame in center, no overflow`, okFrame, metrics);
+  const okFrame = shown && metrics.visible && metrics.frameCovers && metrics.tile && metrics.tile.w >= 48;
+  push(`${vp.name} latest-discard enlarged frame covers the tile`, okFrame, metrics);
   await page.screenshot({ path: join(out, `${vp.name}-latest-discard.png`), fullPage: true });
   if (vp.name === "desktop") {
     // already captured above
@@ -263,7 +266,7 @@ for (const name of ["phone-portrait", "ipad-landscape"]) {
   await startGame(page, "paomazi");
   const shown = await ensureLatestDiscard(page);
   const metrics = await frameMetrics(page);
-  push(`paomazi ${name} latest-discard frame ok`, shown && metrics.visible && !metrics.overflow && metrics.frameCovers, metrics);
+  push(`paomazi ${name} latest-discard frame ok`, shown && metrics.visible && metrics.frameCovers && metrics.tile && metrics.tile.w >= 48, metrics);
   await page.screenshot({ path: join(out, `paomazi-${name}-latest-discard.png`), fullPage: true });
   await context.close();
 }

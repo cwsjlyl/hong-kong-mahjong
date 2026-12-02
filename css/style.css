@@ -590,7 +590,6 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   accent-color: var(--gold);
 }
 
-
 .ai-level-field {
   margin: 10px 0 4px;
 }
@@ -631,7 +630,6 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 #wait-ai-level {
   margin: 8px 0 12px;
 }
-
 
 .avatar-grid {
   display: grid;
@@ -742,7 +740,6 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   text-align: center;
 }
 
-
 /* ==================== 大廳空白按鍵框（Gemini 框 + 網頁文字） ==================== */
 #screen-lobby .btn-frame {
   position: relative;
@@ -846,7 +843,6 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 #wait-ai-level .ai-level-btn:disabled {
   filter: grayscale(0.2) brightness(0.95);
 }
-
 
 /* ==================== 等候室畫面 ==================== */
 #screen-waiting {
@@ -1424,61 +1420,86 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   height: 28px;
 }
 
-/* 最新打出嗰張河牌高亮提示（同枱中心最新出牌黃框分開，亦唔用 claim-hint） */
+/* t194／t199：剛打出嘅河牌用紅框。點選手牌後，同款舊河牌先用黃框；剛打出若同款，紅框優先。 */
 .tile.last-discard {
+  outline: 2px solid #ff5252;
+  outline-offset: 1px;
+  box-shadow: 0 0 8px rgba(255, 82, 82, 0.95);
+}
+.tile.is-river-match:not(.last-discard) {
   outline: 2px solid #ffd54f;
   outline-offset: 1px;
   box-shadow: 0 0 8px rgba(255, 193, 7, 0.85);
 }
+.tile.last-discard.is-river-match {
+  outline: 2px solid #ff5252;
+  outline-offset: 1px;
+  box-shadow: 0 0 8px rgba(255, 82, 82, 0.95);
+}
+.my-hand .tile.selected {
+  outline: 3px solid #ffd54f;
+  outline-offset: 1px;
+}
 
-/* t148：枱中心「最新出牌」黃框。只標示當下最新打出嗰隻，唔係可碰／上提示。 */
+/* t148／t162／t199：枱中心「最新出牌」紅框。只標示當下最新打出嗰隻，唔係可碰／上提示。
+   t162：放大並移出資訊盤，用絕對定位疊喺風圈（z-index 1）、河牌（4）、名牌（3）之上；
+   低於手牌操作台（10）同對話框（60），pointer-events: none，唔擋食牌掣同倒數。
+   t199：框同光暈改紅，尺寸唔改。 */
 .latest-discard-wrap {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 8;
+  pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  margin: 2px 0 1px;
-  max-width: 100%;
+  gap: 4px;
+  margin: 0;
+  max-width: none;
 }
 .latest-discard-wrap[hidden] { display: none !important; }
 .latest-discard-label {
-  color: #ffe082;
-  font-size: 10px;
+  color: #ff8a80;
+  font-size: 13px;
   font-weight: 800;
   letter-spacing: 1px;
   line-height: 1.1;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
 .latest-discard-frame {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 3px;
-  border: 3px solid #ffd54f;
-  border-radius: 7px;
-  background: rgba(0, 0, 0, 0.28);
+  padding: 6px;
+  border: 4px solid #ff5252;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.45);
   box-shadow:
-    0 0 0 1px #fff59d,
-    0 0 10px rgba(255, 193, 7, 0.85);
+    0 0 0 2px #ffcdd2,
+    0 0 16px rgba(255, 82, 82, 0.95),
+    0 4px 16px rgba(0, 0, 0, 0.55);
   box-sizing: border-box;
   max-width: 100%;
   overflow: visible;
 }
 .latest-discard-frame .tile,
 .latest-discard-frame .tile.small {
-  width: 28px;
-  height: 38px;
+  width: 68px;
+  height: 94px;
   outline: none;
   box-shadow: none;
   margin: 0;
 }
-/* t155：電腦出牌等候時加強黃框，令玩家睇清楚打咗咩牌。唔改尺寸，避免遮住牌河。 */
+/* t155／t199：電腦出牌等候時加強紅框脈衝，令玩家睇清楚打咗咩牌。t162 放大後略為加強光暈。 */
 .latest-discard-wrap.is-ai-reveal .latest-discard-frame {
   animation: ai-discard-reveal-pulse 0.7s ease-in-out infinite;
 }
 @keyframes ai-discard-reveal-pulse {
-  0%, 100% { box-shadow: 0 0 0 1px #fff59d, 0 0 10px rgba(255, 193, 7, 0.85); }
-  50% { box-shadow: 0 0 0 2px #fffde7, 0 0 16px rgba(255, 213, 79, 1); }
+  0%, 100% { box-shadow: 0 0 0 2px #ffcdd2, 0 0 16px rgba(255, 82, 82, 0.95), 0 4px 16px rgba(0, 0, 0, 0.55); }
+  50% { box-shadow: 0 0 0 3px #ffebee, 0 0 24px rgba(255, 82, 82, 1), 0 4px 16px rgba(0, 0, 0, 0.55); }
 }
 .draw-banner {
   font-family: var(--font-serif);
@@ -1494,8 +1515,8 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 
 /* t172：輪到本機玩家出牌時，場中央顯示「到你出牌了！」橫額。
    放喺 .center 內用絕對定位，pointer-events: none，唔擋手牌點擊。
-   z-index 9：高於最新出牌黃框（8）同風圈／河牌，低於手牌操作台（10）。
-   預設居中；若同時有黃框，.is-above-tile 將橫額上移，兩者都睇得清。 */
+   z-index 9：高於最新出牌紅框（8）同風圈／河牌，低於手牌操作台（10）。
+   預設居中；若同時有放大出牌框，.is-above-tile 將橫額上移，兩者都睇得清。 */
 .discard-prompt {
   position: absolute;
   left: 50%;
@@ -1560,6 +1581,25 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 }
 #screen-game.is-draw-reveal .wind-badge {
   z-index: 7;
+}
+
+.my-hand .tile.claim-pick {
+  cursor: pointer;
+}
+
+.act-chi.is-selected {
+  outline: 3px solid #ffea00;
+  box-shadow: 0 0 14px rgba(255, 235, 59, 0.9);
+}
+
+.claim-choose-tip {
+  width: 100%;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffe082;
+  line-height: 1.4;
+  padding: 0 8px;
 }
 
 /* ==================== 自家底部木飾操作台與手牌區 ==================== */
@@ -1656,49 +1696,6 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   50% { transform: scale(1.04); }
 }
 
-.claim-hints {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px 10px;
-  width: 100%;
-  max-width: 100%;
-}
-
-.claim-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px 4px;
-  border-radius: 10px;
-  background: rgba(255, 248, 225, 0.16);
-  border: 1px solid rgba(255, 213, 79, 0.45);
-}
-
-.claim-hint-label {
-  font-weight: 900;
-  font-size: 13px;
-  color: #ffe082;
-  white-space: nowrap;
-}
-
-.claim-hint-tiles {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.claim-hint-tiles .tile {
-  width: 22px;
-  height: 30px;
-}
-
-.claim-hint-note {
-  font-size: 12px;
-  font-weight: 700;
-  color: #ffe0b2;
-}
-
 .claim-buttons {
   display: flex;
   flex-wrap: wrap;
@@ -1727,6 +1724,11 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 .act-win {
   background: radial-gradient(circle at 50% 25%, #ff5252, #b71c1c);
   box-shadow: 0 0 16px rgba(244, 67, 54, 0.8);
+}
+.act-discard {
+  background: linear-gradient(180deg, #f3d07a, #c9962a);
+  color: #3b2208;
+  border-color: #ffe9a3;
 }
 .act-pong { background: linear-gradient(180deg, #29b6f6, #0277bd); }
 .act-kong { background: linear-gradient(180deg, #ab47bc, #6a1b9a); }
@@ -1793,12 +1795,15 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.14s ease, border-color 0.14s ease;
 }
 
-.my-hand .tile.playable {
+.my-hand .tile.playable,
+.my-hand .tile.selectable {
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 @media (hover: hover) {
-  .my-hand .tile.playable:hover {
+  .my-hand .tile.playable:hover,
+  .my-hand .tile.selectable:hover {
     transform: translateY(-10px);
     border-color: var(--gold);
     box-shadow:
@@ -1810,6 +1815,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 }
 
 .my-hand .tile.playable:active,
+.my-hand .tile.selectable:active,
 .my-hand .tile.selected {
   transform: translateY(-12px);
   border-color: var(--gold);
@@ -2087,7 +2093,6 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   .btn-action { min-height: 44px; }
   .claim-timer { font-size: 13px; }
   .claim-timer strong { font-size: 18px; }
-  .claim-hint-tiles .tile { width: 18px; height: 25px; }
   .speech-art { width: min(110px, 34vw); max-height: 86px; }
 }
 
@@ -2100,18 +2105,35 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   /* 矮橫向：收起橫幅，改兩欄，開始掣同頭像同一屏睇到 */
   .lobby-hero,
   .lobby-decor-lantern { display: none; }
-  .lobby { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .lobby { grid-template-columns: 1fr 1fr; gap: 6px; }
   .lobby .panel:last-child { order: 0; }
   .avatar-grid { grid-template-columns: repeat(6, 1fr); gap: 4px; }
   .avatar-option { max-width: 48px; }
-  .ornate-panel { padding: 10px; }
+  .ornate-panel { padding: 8px; }
   .profile-row { padding: 6px; }
   .panel-head { margin-bottom: 6px; padding-bottom: 4px; }
   label { margin: 4px 0 2px; }
   .btn-large { min-height: 40px; padding: 7px 12px; font-size: 15px; }
-  #screen-lobby #btn-quick.btn-frame-quick { min-height: 58px; padding: 10px 40px 12px; font-size: 14px; }
+  #screen-lobby #btn-quick.btn-frame-quick { min-height: 48px; padding: 6px 36px 8px; font-size: 14px; }
   #screen-lobby #btn-create.btn-frame-create { min-height: 52px; padding: 8px 48px 10px; font-size: 14px; }
   #screen-lobby #btn-join.btn-frame-join { min-height: 40px; min-width: 112px; padding: 4px 16px 6px; }
+  #lobby-variant,
+  #lobby-ai-level,
+  #lobby-chong-mode {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin: 2px 0 0;
+  }
+  #lobby-variant > label,
+  #lobby-ai-level > label,
+  #lobby-chong-mode > label { margin: 0; }
+  #lobby-variant .ai-level-row,
+  #lobby-ai-level .ai-level-row,
+  #lobby-chong-mode .ai-level-row { margin: 0; }
+  #lobby-chong-mode .chong-mode-btn { min-height: 32px; min-width: 88px; padding: 2px 10px; }
+  #lobby-ai-level { margin-top: 2px; }
   #lobby-ai-level .ai-level-btn,
   #wait-ai-level .ai-level-btn { min-height: 34px; min-width: 68px; padding: 4px 12px 5px; }
   #lobby-ai-level .ai-level-btn[data-level="雀神"],
@@ -2145,8 +2167,6 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   .action-panel { gap: 6px; }
   .btn-action { min-height: 40px; min-width: 64px; font-size: 16px; }
   .hero-title-logo { max-height: 64px; }
-  .claim-hints { gap: 4px 8px; }
-  .claim-hint-tiles .tile { width: 16px; height: 22px; }
   .speech { max-width: min(120px, 28vw); font-size: 16px; }
 }
 
@@ -2186,10 +2206,10 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   }
 }
 
-
 /* t132：玩法掣（沿用大廳描金風格，CSS 疊字，唔使新圖） */
 .variant-btn,
-.win-mode-btn {
+.win-mode-btn,
+.chong-mode-btn {
   min-height: 40px;
   min-width: 120px;
   padding: 6px 14px;
@@ -2201,7 +2221,8 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   cursor: pointer;
 }
 .variant-btn.selected,
-.win-mode-btn.selected {
+.win-mode-btn.selected,
+.chong-mode-btn.selected {
   background: linear-gradient(180deg, #f3d07a, #c9962a);
   color: #3b2208;
   border-color: #ffe9a3;
@@ -2218,12 +2239,14 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   font-weight: 800;
   color: var(--gold-bright);
 }
-
-/* t132：放大枱中間河牌，同埋自己／對家嘅碰、上、花牌。對手牌背保持細啲。 */
-.river-pos .tile.small,
+.river-pos .tile.small {
+  width: 32px;
+  height: 44px;
+  border-radius: 5px;
+}
+/* 副露同計分牌面維持原尺寸，只縮河牌。 */
 .melds .tile.small,
-.score-tiles-box .tile.small,
-.claim-hint-tiles .tile {
+.score-tiles-box .tile.small {
   width: 36px;
   height: 50px;
   border-radius: 5px;
@@ -2243,11 +2266,14 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 }
 
 @media (min-width: 901px) and (min-height: 700px) {
-  .river-pos .tile.small,
   .melds .tile.small,
   .score-tiles-box .tile.small {
     width: 38px;
     height: 53px;
+  }
+  .river-pos .tile.small {
+    width: 33px;
+    height: 46px;
   }
   .my-hand .tile {
     width: clamp(46px, 4.8vw, 58px);
@@ -2256,10 +2282,12 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 }
 
 @media (max-width: 900px) {
-  .river-pos .tile.small,
+  .river-pos .tile.small {
+    width: 28px;
+    height: 39px;
+  }
   .melds .tile.small,
-  .score-tiles-box .tile.small,
-  .claim-hint-tiles .tile {
+  .score-tiles-box .tile.small {
     width: 32px;
     height: 44px;
   }
@@ -2270,10 +2298,12 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 }
 
 @media (max-width: 640px) {
-  .river-pos .tile.small,
+  .river-pos .tile.small {
+    width: 22px;
+    height: 31px;
+  }
   .melds .tile.small,
-  .score-tiles-box .tile.small,
-  .claim-hint-tiles .tile {
+  .score-tiles-box .tile.small {
     width: 26px;
     height: 36px;
   }
@@ -2288,10 +2318,12 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 }
 
 @media (max-height: 520px) and (orientation: landscape) {
-  .river-pos .tile.small,
+  .river-pos .tile.small {
+    width: 20px;
+    height: 28px;
+  }
   .melds .tile.small,
-  .score-tiles-box .tile.small,
-  .claim-hint-tiles .tile {
+  .score-tiles-box .tile.small {
     width: 24px;
     height: 33px;
   }
@@ -2305,15 +2337,17 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   }
 }
 
-
 /* t132：1280×800／iPad 橫向要睇到加入房間；直向 iPad 手牌唔好同副露一排擠出畫面 */
 @media (min-width: 901px) and (max-height: 850px) {
-  .hero-title-logo { max-height: 124px; }
+  .hero-title-logo { max-height: 96px; }
   #lobby-variant { margin: 2px 0 6px; }
   #lobby-variant .variant-btn,
-  #lobby-win-mode .win-mode-btn { min-height: 34px; padding: 3px 12px; font-size: 14px; }
+  #lobby-win-mode .win-mode-btn,
+  #lobby-chong-mode .chong-mode-btn { min-height: 34px; padding: 3px 12px; font-size: 14px; }
   #paomazi-rules .compact-note,
-  #lobby-ai-level .compact-note { display: none; }
+  #lobby-ai-level .compact-note,
+  #lobby-chong-mode .compact-note { display: none; }
+  #lobby-chong-mode { margin: 2px 0 0; }
   .lobby-cta-group { gap: 6px; margin-top: 2px; }
 }
 
@@ -2480,33 +2514,46 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   .table-center strong { font-size: 13px; }
 }
 
-
-/* t148：窄螢幕／橫置時，枱中心黃框同流局字唔好遮牌、唔好溢出資訊盤 */
+/* t162：窄螢幕／橫置時黃框仍然放大到睇得清，唔再縮到 20×28；流局字仍留喺資訊盤內。 */
 @media (max-width: 900px) {
   .latest-discard-frame .tile,
   .latest-discard-frame .tile.small {
-    width: 24px;
-    height: 33px;
+    width: 60px;
+    height: 84px;
   }
-  .latest-discard-frame { padding: 2px; border-width: 3px; }
+  .latest-discard-frame { padding: 5px; border-width: 4px; }
   .draw-banner { font-size: 22px; letter-spacing: 6px; }
 }
 @media (max-width: 600px), (max-height: 500px) {
-  .latest-discard-label { font-size: 9px; }
+  .latest-discard-label { font-size: 12px; }
   .latest-discard-frame .tile,
   .latest-discard-frame .tile.small {
-    width: 20px;
-    height: 28px;
+    width: 52px;
+    height: 72px;
   }
-  .latest-discard-frame { padding: 2px; border-width: 2px; border-radius: 5px; }
+  .latest-discard-frame { padding: 5px; border-width: 3px; border-radius: 8px; }
   .draw-banner { font-size: 18px; letter-spacing: 4px; padding: 2px 4px; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
-  .latest-discard-wrap { margin: 0; gap: 1px; flex: 1 0 100%; }
+  /* 矮橫屏：黃框上移少少，避免伸出絨布底蓋住倒數／食牌掣；牌面仍然保持 48×66 睇得清 */
+  .latest-discard-wrap {
+    top: 40%;
+    margin: 0;
+    gap: 1px;
+  }
+  .latest-discard-label { font-size: 11px; }
+  .latest-discard-frame .tile,
+  .latest-discard-frame .tile.small {
+    width: 48px;
+    height: 66px;
+  }
+  .latest-discard-frame { padding: 3px; border-width: 3px; }
   .draw-banner { font-size: 16px; letter-spacing: 3px; flex: 1 0 100%; }
-  /* 矮橫屏時南河容易疊上資訊盤；最新出牌黃框同流局字要保持睇得見，但盤本身唔好蓋住其他河牌 */
-  .latest-discard-wrap,
-  .latest-discard-frame,
+  /* 矮橫屏南河較近中間；黃框保持絕對定位同 z-index 8，疊喺河牌之上，唔改回 relative/6 */
+  .latest-discard-wrap {
+    position: absolute;
+    z-index: 8;
+  }
   .draw-banner {
     position: relative;
     z-index: 6;
