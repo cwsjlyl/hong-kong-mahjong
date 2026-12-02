@@ -37,13 +37,15 @@ export const FAN_TABLE = {
   搶槓: 1,
   海底撈月: 1,
   河底撈魚: 1,
-  莊家: 1,
+  // 莊閒一樣計番，唔再加「莊家」1 番。保留 0，避免舊碼誤加。
+  莊家: 0,
 };
 
 /**
  * 計分常數。香港麻雀用二五雞辣辣上（見 fanUnit／calculateScore），
- * 唔再用 BASE_UNIT × 2^番 作為每家付款。自摸同莊家已經喺番數表各 +1 番，
- * 唔好再乘 SELF_DRAW_MULTIPLIER。跑馬仔仍然用 PAOMAZI_BASE，不受呢度影響。
+ * 唔再用 BASE_UNIT × 2^番 作為每家付款。自摸已經喺番數表 +1 番，
+ * 唔好再乘 SELF_DRAW_MULTIPLIER。莊閒一樣計番，唔加「莊家」番，
+ * DEALER_MULTIPLIER 維持 1。跑馬仔仍然用 PAOMAZI_BASE，不受呢度影響。
  */
 export const SCORE_TUNING = {
   BASE_UNIT: 10,
@@ -630,9 +632,7 @@ function scoreComposition(composition, openMelds, ctx) {
   if (ctx.isSelfDraw) {
     pushFan(breakdown, "自摸", FAN_TABLE.自摸, "自己摸入食糊。");
   }
-  if (ctx.isDealer) {
-    pushFan(breakdown, "莊家", FAN_TABLE.莊家, "食糊嘅人係莊。莊家已經加呢 1 番再入二五雞表，唔好再另加倍數。如果想改成付分再加倍，先改 SCORE_TUNING.DEALER_MULTIPLIER，並可將呢項番數改 0。");
-  }
+  // 莊閒一樣計番，唔因 isDealer 加「莊家」番。isDealer 仍留喺 ctx 畀 AI 用。
   if (ctx.isKongDraw && ctx.isSelfDraw) {
     pushFan(breakdown, "槓上自摸", FAN_TABLE.槓上自摸, "開槓補牌之後用嗰隻補牌自摸。");
   }
@@ -741,7 +741,6 @@ export function calculateFan(ctx) {
     // 十三幺一定門前清，所以唔再另加門前清。自摸、搶槓、海底呢類情況番仍然加，封頂會截住。
     pushFan(breakdown, "十三幺", FAN_TABLE.十三幺, "門前十三種幺九字牌，其中一種做眼。亦寫十三么。");
     if (ctx.isSelfDraw) pushFan(breakdown, "自摸", FAN_TABLE.自摸, "十三幺自摸。有啲牌局固定 13 番，可喺呢度刪走。");
-    if (ctx.isDealer) pushFan(breakdown, "莊家", FAN_TABLE.莊家, "莊家十三幺。");
     if (ctx.isRobKong) pushFan(breakdown, "搶槓", FAN_TABLE.搶槓, "搶槓十三幺，極少見。");
     if (ctx.isLastLiveTile && ctx.isSelfDraw) pushFan(breakdown, "海底撈月", FAN_TABLE.海底撈月, "海底摸十三幺。");
     addFlowerFans(breakdown, ctx);
@@ -771,7 +770,7 @@ export function calculateFan(ctx) {
 /**
  * 香港麻雀二五雞辣辣上計分（畫面用「分」，1 元 = 10 分）。
  *
- *   scoredFan = min(番數, 封頂)；已包括自摸／搶槓／莊家等加番。
+ *   scoredFan = min(番數, 封頂)；已包括自摸／搶槓等加番，唔包括莊家加番。
  *   若番數 < 起糊番數，legal = false，呼叫方要禁用食糊掣並顯示「未夠番」。
  *   單份 U = FAN_UNIT_BASE × 2^scoredFan   （0 番 = 2.5 分，可以有一位小數）
  *   唔會再乘 SELF_DRAW_MULTIPLIER：自摸已經 +1 番再查表，之後用雙份／單份付款。
