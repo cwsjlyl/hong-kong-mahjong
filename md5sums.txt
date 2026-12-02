@@ -1,3 +1,4 @@
+551ded987b17f7c45e7770626ccc2088  ./README.md
 6c806f71069e96dd8490d31ebc974284  ./STATUS.md
 7a0a636213b9f6b45f28acd2708e50dd  ./assets/tiles/dragon_f.png
 5157546023f7a475a6e4df40fa41f4f9  ./assets/tiles/pin_1.png
@@ -22,15 +23,18 @@ f9b2cc95f6c94a7dad45879ad2441e27  ./assets/tiles/sou_5.png
 f39426db60b3329914f15266344931f8  ./index.html
 67763a1d87a5e494435c656afeda4498  ./js/ai.js
 910d2d8886a8a5bd7a0582b444e402d8  ./js/ai_paomazi.js
-7ee045db241743d87435c5f7849fa227  ./js/app.js
+e45bded48b048a14f3e0ee6be2515683  ./js/app.js
 5ad5942199888e333f4f38f36dd37c46  ./js/assets.js
-bb84d84e7739ee304975bceedc67566a  ./js/mahjong_engine.js
+74eee20fd3688fca49ec38f661514d53  ./js/mahjong_engine.js
 71113d26e97f6b4ef02bfa97bdecb440  ./js/reconnect.js
 60dd5f95ac37c788d9264de46444d726  ./js/sound.js
 a6af39612d36601fda02f0baccb7a78a  ./js/supabase_sync.js
 03eb2df63be960929bbc421930aa456a  ./sql/paomazi-draft.sql
-a18a2133fcb103d64417be955b2945c8  ./sql/schema.sql
+72bc534c5dd8b6deb66b4df448d0dad9  ./sql/schema.sql
+bce1b4d8e6e01b3ae13896e4bd6958f7  ./sql/t210_no_dealer_fan.sql
 52cc5f72209e846c305582e5ac254da4  ./tests/test-t132-playwright.mjs
 36c1fc44fa43f5fa523cacdc3ca33355  ./tests/test-t132-unit.mjs
+b6e1e4ffb003cf36981dc334fa52f546  ./tests/test-t210-playwright.mjs
+bb5cf8d65c96f8e9e0587e3755067058  ./tests/test-t210-unit.mjs
 d1d52216b1cf0f83fb282e48bbb813c1  ./tile-preview.html
 8cfd79f1836831614c4b48d03d7377c3  ./tools/redraw_t132_tiles.py

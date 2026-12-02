@@ -3038,6 +3038,77 @@ async function boot() {
       presentSettlement(settlement);
       return settlement;
     },
+    plantSelfDrawWin(input = {}) {
+      if (!ui.match) return { ok: false, reason: "未開局" };
+      if (!ui.players || ui.players.length < 4) {
+        const used = [(ui.profile && ui.profile.name) || "我"];
+        const usedAvatars = [ui.profile && ui.profile.avatar].filter(Boolean);
+        ui.players = [meSeat(0, true), aiSeat(1, used, usedAvatars), aiSeat(2, used, usedAvatars), aiSeat(3, used, usedAvatars)];
+      }
+      const state = ui.match;
+      const winnerSeat = input.winnerSeat != null ? input.winnerSeat : ui.mySeat;
+      const dealerSeat = input.dealerSeat != null ? input.dealerSeat : 0;
+      const chongMode = normalizeChongMode(input.chongMode || "full");
+      resetDemoBoard(state);
+      state.scores = startingScores().slice();
+      (ui.players || []).forEach((player, index) => {
+        player.score = state.scores[index];
+      });
+      ui.chongMode = chongMode;
+      ui.minFan = Number.isFinite(input.minFan) ? input.minFan : 0;
+      ui.includeFlowers = false;
+      state.rules = normalizeRules({
+        ...state.rules,
+        variant: "hk",
+        chongMode,
+        includeFlowers: false,
+        minFan: ui.minFan,
+        maxFan: Number.isFinite(input.maxFan) ? input.maxFan : 13,
+      });
+      state.dealerSeat = dealerSeat;
+      (input.melds || []).forEach((meld) => {
+        const tiles = (meld.tiles || []).map((code) => takeCodeFromState(state, code)).filter(Boolean);
+        state.melds[winnerSeat].push({
+          type: meld.type,
+          tiles,
+          concealed: !!meld.concealed,
+          added: !!meld.added,
+        });
+      });
+      dealCodes(state, winnerSeat, input.hand || []);
+      for (let seat = 0; seat < 4; seat += 1) {
+        if (seat === winnerSeat) continue;
+        fillSeatTo(state, seat, 13);
+      }
+      sortHand(state.hands[winnerSeat]);
+      const hand = state.hands[winnerSeat];
+      const drawn = hand[hand.length - 1];
+      state.currentTurn = winnerSeat;
+      state.phase = "discard";
+      state.drawnTileId = drawn ? drawn.id : null;
+      state.pending = null;
+      state.kongDraw = false;
+      state.drewLastLive = false;
+      show("screen-game");
+      $("screen-game").classList.remove("is-dealing");
+      ui.dealing = false;
+      setDiceShown(false);
+      clearHandSelection();
+      const view = viewFor(state, ui.mySeat);
+      renderBoard(view);
+      const actions = legalSelfActions(state, winnerSeat);
+      return {
+        ok: true,
+        canWin: !!actions.canWin,
+        winBlocked: !!actions.winBlocked,
+        totalFan: actions.totalFan,
+        patternName: actions.patternName,
+        breakdown: actions.breakdown,
+        dealerSeat,
+        isDealer: winnerSeat === dealerSeat,
+        winnerSeat,
+      };
+    },
     plantConcealedKong(seats = [0, 2], code = "5s") {
       if (!ui.match) return false;
       (seats || []).forEach((seat, idx) => {

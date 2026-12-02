@@ -333,7 +333,7 @@ $$;
 -- 計番。數值同 js/mahjong_engine.js 嘅 FAN_TABLE 對齊，方便之後只改一邊時對到註釋。
 -- 十三幺 13、大四喜 13、十八羅漢 13、字一色 10、清幺九 10、大三元 8、清一色 7、
 -- 小四喜 6、小三元 5、混幺九 5、對對糊 3、混一色 3、平糊 1、
--- 自摸／門前清／莊家／番牌／花／槓上自摸／搶槓／海底 各 1。
+-- 自摸／門前清／番牌／花／槓上自摸／搶槓／海底 各 1。莊閒一樣計番，唔加莊家番。
 -- 平糊未核實兩頭聽，係近似。大四喜唔再疊字一色同對對糊。
 -- ---------------------------------------------------------------------------
 
@@ -373,9 +373,7 @@ begin
       if coalesce((p_ctx->>'isSelfDraw')::boolean, false) then
         breakdown := breakdown || jsonb_build_array(jsonb_build_object('name', '自摸', 'fan', 1, 'note', '十三幺自摸。'));
       end if;
-      if coalesce((p_ctx->>'isDealer')::boolean, false) then
-        breakdown := breakdown || jsonb_build_array(jsonb_build_object('name', '莊家', 'fan', 1, 'note', '莊家食糊。全統三家仍然付同樣分數。'));
-      end if;
+      -- 莊閒一樣計番，十三幺亦唔加莊家番。
       if coalesce((p_ctx->>'isRobKong')::boolean, false) then
         breakdown := breakdown || jsonb_build_array(jsonb_build_object('name', '搶槓', 'fan', 1, 'note', '搶加槓。'));
       end if;
@@ -585,9 +583,7 @@ begin
   if coalesce((p_ctx->>'isSelfDraw')::boolean, false) then
     breakdown := breakdown || jsonb_build_array(jsonb_build_object('name', '自摸', 'fan', 1, 'note', '自己摸入。'));
   end if;
-  if coalesce((p_ctx->>'isDealer')::boolean, false) then
-    breakdown := breakdown || jsonb_build_array(jsonb_build_object('name', '莊家', 'fan', 1, 'note', '食糊者係莊。想改成付分加倍，請改 calculate_score 嘅莊家倍數，並可將呢項改 0。'));
-  end if;
+  -- 莊閒一樣計番，唔因 isDealer 加「莊家」番。
   if coalesce((p_ctx->>'isKongDraw')::boolean, false) and coalesce((p_ctx->>'isSelfDraw')::boolean, false) then
     breakdown := breakdown || jsonb_build_array(jsonb_build_object('name', '槓上自摸', 'fan', 1, 'note', '槓完補牌自摸。'));
   end if;
@@ -648,7 +644,7 @@ $$;
 
 -- 全統：無論食出定自摸，其餘三家付同一個基數，勝家收三倍。
 -- 未夠起糊唔會偷偷抬高番數。封頂先至截番。
--- 自摸倍數同莊家倍數預設 1，因為番數表已經各加咗 1 番。
+-- 自摸倍數同莊家倍數預設 1。自摸已喺番數表 +1 番；莊閒一樣計番，唔再加莊家番，所以亦唔乘莊家倍數。
 --   scored = least(fan, max_fan)
 --   base = 10 * 2^scored
 --   每家付 = base × 自摸倍數 × 莊家倍數
