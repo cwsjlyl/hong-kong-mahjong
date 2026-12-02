@@ -1496,7 +1496,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
   z-index: 9;
   pointer-events: none;
   margin: 0;
-  width: min(420px, 86%);
+  width: min(160px, 40%);
   line-height: 0;
 }
 .discard-prompt[hidden] { display: none !important; }
@@ -1514,15 +1514,15 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 }
 
 @media (max-width: 900px) {
-  .discard-prompt { width: min(360px, 92%); }
+  .discard-prompt { width: min(135px, 43%); }
 }
 @media (max-width: 600px) {
-  .discard-prompt { width: min(320px, 94%); }
+  .discard-prompt { width: min(120px, 44%); }
 }
 @media (orientation: landscape) and (max-height: 520px) {
   /* 矮橫屏：橫額收細並略為上移，避免伸出絨布或靠近手牌操作台 */
   .discard-prompt {
-    width: min(280px, 64%);
+    width: min(105px, 29%);
     top: 42%;
   }
   .discard-prompt.is-above-tile {
