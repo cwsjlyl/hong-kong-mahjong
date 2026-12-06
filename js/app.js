@@ -7,7 +7,12 @@ import {
   inventoryViolations, handFingerprint, normalizeChongMode, chongModeLabel, formatScore,
   fanUnit, calculateScore, scoreDeltas,
 } from "./mahjong_engine.js";
-import { describeOnlineViewTransition, describeViewPoll, STARTING_SCORES, findDroppedHumans, shouldNotifyLeaveAfterDisconnect, disconnectLeaveMessage, HUMAN_DISCONNECT_SEC, PRESENCE_HEARTBEAT_MS, VIEW_POLL_MS, VIEW_POLL_RETRY_MS, laggingClientFollowNextRound } from "./online_round.js";
+import {
+  describeOnlineViewTransition, describeViewPoll, STARTING_SCORES,
+  findDroppedHumans, shouldNotifyLeaveAfterDisconnect, disconnectLeaveMessage,
+  HUMAN_DISCONNECT_SEC, PRESENCE_HEARTBEAT_MS, VIEW_POLL_MS, VIEW_POLL_RETRY_MS,
+  laggingClientFollowNextRound, AI_TAKEOVER_SEC, findTakeoverHumans, aiTakeoverMessage,
+} from "./online_round.js";
 import {
   AI_DISCARD_REVEAL_MS, isAiSeat, lastDiscardCode, lastDiscardIsAi,
   planAiDiscardReveals, applyDiscardEvent,
@@ -51,11 +56,16 @@ const BUBBLE = { chi: "上！", pong: "碰！", kong: "槓！", win: "食糊！"
 const WINDS = ["東", "南", "西", "北"];
 /** 流局先公開四家手牌嘅生產等候；測試可用 __mjTest.setDrawRevealMs，唔好改短呢個預設。 */
 const DRAW_REVEAL_MS = 5000;
+/** 對話氣泡顯示時間（3 秒）。 */
+const CHAT_BUBBLE_MS = 3000;
 
 const ui = {
   generation: 0,
   mode: "offline",
   mySeat: 0,
+  isSpectator: false,
+  watchSeat: 0,
+  spectators: [],
   isHost: true,
   roomId: null,
   roomCode: "",
@@ -105,6 +115,13 @@ const ui = {
   paomaziFxMs: PAOMAZI_FX_MS,
   paomaziFxUntil: 0,
   paomaziFxKind: "",
+  chatBubbleMs: CHAT_BUBBLE_MS,
+  chatTimers: {},
+  chatActive: {},
+  seenChatIds: new Set(),
+  recentChatDedup: new Map(),
+  bannerTimer: 0,
+  lastTakeoverKey: "",
 };
 
 
@@ -112,26 +129,27 @@ function show(id) {
   document.querySelectorAll(".screen").forEach((node) => node.classList.remove("active"));
   $(id).classList.add("active");
   document.body.classList.toggle("in-game", id === "screen-game");
+  if (id !== "screen-game") {
+    document.body.classList.remove("is-spectator");
+    closeChatComposer();
+  }
 }
 function openModal(id) { $(id).classList.add("active"); }
 function closeModal(id) { $(id).classList.remove("active"); }
 
 function setAvatar(node, avatar) {
   if (!node) return;
-  node.replaceChildren();
-  if (isValidAvatarSrc(avatar)) {
-    const img = document.createElement("img");
-    img.alt = "頭像";
-    img.decoding = "async";
-    img.src = avatar;
-    node.appendChild(img);
-  } else {
-    const fallback = document.createElement("img");
-    fallback.alt = "";
-    fallback.decoding = "async";
-    fallback.src = getTileSrcByCode("Z");
-    node.appendChild(fallback);
+  const src = isValidAvatarSrc(avatar) ? avatar : getTileSrcByCode("Z");
+  if (node.dataset.avatarSrc === src && node.firstChild && node.firstChild.tagName === "IMG") {
+    return;
   }
+  node.dataset.avatarSrc = src;
+  node.replaceChildren();
+  const img = document.createElement("img");
+  img.alt = isValidAvatarSrc(avatar) ? "頭像" : "";
+  img.decoding = "async";
+  img.src = src;
+  node.appendChild(img);
 }
 
 function normalizeStoredAvatar(cachedAvatar) {
@@ -299,8 +317,248 @@ function aiSeat(seat, used, usedAvatars = []) {
   };
 }
 
+function activeViewSeat() {
+  if (ui.isSpectator) {
+    const s = Number(ui.watchSeat);
+    return Number.isInteger(s) && s >= 0 && s <= 3 ? s : 0;
+  }
+  return ui.mySeat;
+}
+
 function visualOf(seat) {
-  return (seat - ui.mySeat + 4) % 4;
+  return (seat - activeViewSeat() + 4) % 4;
+}
+
+function showNetBanner(text, autoHideMs = 0) {
+  const node = $("net-banner");
+  if (!node) return;
+  if (ui.bannerTimer) {
+    clearTimeout(ui.bannerTimer);
+    ui.bannerTimer = 0;
+  }
+  if (!text) {
+    node.textContent = "";
+    node.classList.remove("show");
+    return;
+  }
+  node.textContent = text;
+  node.classList.add("show");
+  if (autoHideMs > 0) {
+    const gen = ui.generation;
+    ui.bannerTimer = setTimeout(() => {
+      ui.bannerTimer = 0;
+      if (ui.generation !== gen) return;
+      if (node.textContent === text) {
+        node.textContent = "";
+        node.classList.remove("show");
+      }
+    }, autoHideMs);
+  }
+}
+
+function chatDurationMs() {
+  return Number.isFinite(ui.chatBubbleMs) ? Math.max(0, ui.chatBubbleMs) : CHAT_BUBBLE_MS;
+}
+
+function renderSeatChatBubbles() {
+  const now = Date.now();
+  for (let visual = 0; visual < 4; visual += 1) {
+    const node = $(`chat-p${visual}`);
+    if (!node) continue;
+    const seat = (activeViewSeat() + visual) % 4;
+    const active = ui.chatActive && ui.chatActive[seat];
+    if (active && active.text && active.expiresAt > now) {
+      node.textContent = active.text;
+      node.hidden = false;
+    } else {
+      node.textContent = "";
+      node.hidden = true;
+    }
+  }
+}
+
+function clearAllChatBubbles() {
+  Object.values(ui.chatTimers || {}).forEach((id) => clearTimeout(id));
+  ui.chatTimers = {};
+  ui.chatActive = {};
+  ui.seenChatIds = new Set();
+  ui.recentChatDedup = new Map();
+  for (let visual = 0; visual < 4; visual += 1) {
+    const node = $(`chat-p${visual}`);
+    if (node) {
+      node.textContent = "";
+      node.hidden = true;
+    }
+  }
+  const specNode = $("spectator-chat-bubble");
+  if (specNode) {
+    specNode.textContent = "";
+    specNode.hidden = true;
+  }
+}
+
+function showChatBubble(msg = {}) {
+  const body = String(msg.body || "").trim().slice(0, 60);
+  if (!body) return false;
+  const isSpectator = msg.isSpectator === true || msg.seat == null;
+  const seat = isSpectator ? null : Number(msg.seat);
+  const senderName = String(msg.senderName || "").trim().slice(0, 12)
+    || (seat != null && ui.players[seat] ? ui.players[seat].name : "觀戰者");
+  const now = Date.now();
+  if (msg.id != null) {
+    const idKey = String(msg.id);
+    if (ui.seenChatIds.has(idKey)) return false;
+    ui.seenChatIds.add(idKey);
+    if (ui.seenChatIds.size > 120) {
+      const first = ui.seenChatIds.values().next().value;
+      ui.seenChatIds.delete(first);
+    }
+  }
+  // 同時收 broadcast 同 DB 寫入時去重（1.8 秒內同一人同內容唔重複彈）
+  const dedupKey = `${isSpectator ? "spec" : seat}:${senderName}:${body}`;
+  const prevTs = ui.recentChatDedup.get(dedupKey) || 0;
+  if (!msg.force && now - prevTs < 1800) return false;
+  ui.recentChatDedup.set(dedupKey, now);
+  if (ui.recentChatDedup.size > 60) {
+    const firstKey = ui.recentChatDedup.keys().next().value;
+    ui.recentChatDedup.delete(firstKey);
+  }
+
+  const duration = chatDurationMs();
+  const gen = ui.generation;
+  if (!isSpectator && Number.isInteger(seat) && seat >= 0 && seat <= 3) {
+    if (ui.chatTimers[seat]) clearTimeout(ui.chatTimers[seat]);
+    ui.chatActive[seat] = { text: body, expiresAt: now + Math.max(50, duration) };
+    renderSeatChatBubbles();
+    // 觸發重播彈出動畫
+    const node = $(`chat-p${visualOf(seat)}`);
+    if (node) {
+      node.style.animation = "none";
+      void node.offsetWidth;
+      node.style.animation = "";
+    }
+    ui.chatTimers[seat] = setTimeout(() => {
+      delete ui.chatTimers[seat];
+      if (ui.generation !== gen) return;
+      if (ui.chatActive[seat] && ui.chatActive[seat].expiresAt <= Date.now() + 20) {
+        delete ui.chatActive[seat];
+        renderSeatChatBubbles();
+      }
+    }, duration);
+    return true;
+  }
+
+  const specNode = $("spectator-chat-bubble");
+  if (!specNode) return false;
+  if (ui.chatTimers.spectator) clearTimeout(ui.chatTimers.spectator);
+  specNode.textContent = `${senderName}：${body}`;
+  specNode.hidden = false;
+  specNode.style.animation = "none";
+  void specNode.offsetWidth;
+  specNode.style.animation = "";
+  ui.chatTimers.spectator = setTimeout(() => {
+    delete ui.chatTimers.spectator;
+    if (ui.generation !== gen) return;
+    specNode.textContent = "";
+    specNode.hidden = true;
+  }, duration);
+  return true;
+}
+
+function syncRecentChats(view) {
+  const list = view && Array.isArray(view.recentChats) ? view.recentChats : [];
+  const now = Date.now();
+  list.forEach((item) => {
+    if (!item || !item.body) return;
+    if (item.createdAt) {
+      const ts = Date.parse(item.createdAt);
+      if (Number.isFinite(ts) && now - ts > Math.max(4500, chatDurationMs() + 1500)) {
+        if (item.id != null) ui.seenChatIds.add(String(item.id));
+        return;
+      }
+    }
+    showChatBubble(item);
+  });
+}
+
+function openChatComposer() {
+  const box = $("chat-composer");
+  if (!box) return;
+  box.hidden = false;
+  const input = $("chat-input");
+  if (input) {
+    setTimeout(() => { try { input.focus(); } catch (err) { /* ignore */ } }, 20);
+  }
+}
+
+function closeChatComposer() {
+  const box = $("chat-composer");
+  if (!box) return;
+  box.hidden = true;
+  const input = $("chat-input");
+  if (input && document.activeElement === input) {
+    try { input.blur(); } catch (err) { /* ignore */ }
+  }
+}
+
+async function sendChatMessage(rawText) {
+  const cleaned = String(rawText || "").trim().slice(0, 60);
+  if (!cleaned) return false;
+  const input = $("chat-input");
+  if (input) input.value = "";
+  closeChatComposer();
+  const meta = {
+    seat: ui.isSpectator ? null : ui.mySeat,
+    senderName: (ui.profile && ui.profile.name) || (ui.players[ui.mySeat] && ui.players[ui.mySeat].name) || "雀友",
+    isSpectator: !!ui.isSpectator,
+    body: cleaned,
+  };
+  showChatBubble({ ...meta, force: true });
+  if (ui.mode === "online" && ui.roomId) {
+    const res = await Net.sendChat(ui.roomId, cleaned, meta).catch(() => null);
+    if (res && res.chat && res.chat.id != null) {
+      ui.seenChatIds.add(String(res.chat.id));
+    }
+  }
+  return true;
+}
+
+function selectWatchSeat(seat) {
+  const next = Number(seat);
+  if (!ui.isSpectator || !Number.isInteger(next) || next < 0 || next > 3) return false;
+  ui.watchSeat = next;
+  const view = currentView();
+  if (view) renderBoard(view);
+  renderSeatChatBubbles();
+  return true;
+}
+
+function renderSpectatorBar(view) {
+  const bar = $("spectator-bar");
+  const seatsBox = $("spectator-seats");
+  const badge = $("spectator-badge");
+  const isSpec = !!(ui.isSpectator && $("screen-game") && $("screen-game").classList.contains("active"));
+  document.body.classList.toggle("is-spectator", isSpec);
+  if (!bar || !seatsBox) return;
+  bar.hidden = !isSpec;
+  if (!isSpec || !view) return;
+  const specCount = Array.isArray(ui.spectators) ? ui.spectators.length : 0;
+  if (badge) {
+    badge.textContent = specCount > 1 ? `👁 觀戰中（${specCount} 人）· 房號 ${ui.roomCode}` : `👁 觀戰中 · 房號 ${ui.roomCode}`;
+  }
+  seatsBox.replaceChildren();
+  for (let seat = 0; seat < 4; seat += 1) {
+    const player = ui.players[seat] || emptySeat(seat);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = `spec-seat-${seat}`;
+    btn.className = "spectator-seat-btn";
+    if (seat === activeViewSeat()) btn.classList.add("selected");
+    if (view.currentTurn === seat && view.phase !== "settlement") btn.classList.add("is-turn");
+    btn.textContent = `${seatWind(seat, view.dealerSeat)} ${player.name || `座位${seat + 1}`}`;
+    btn.addEventListener("click", () => selectWatchSeat(seat));
+    seatsBox.appendChild(btn);
+  }
 }
 
 function currentVariant() {
@@ -774,6 +1032,7 @@ function showOnlineSettlementSafely(view) {
 
 function renderBoard(view) {
   if (!view) return;
+  renderSpectatorBar(view);
   $("round-label").textContent = `${view.roundWind}風圈`;
   const dealer = ui.players[view.dealerSeat];
   $("dealer-label").textContent = `莊家 ${dealer ? dealer.name : ""}`;
@@ -791,6 +1050,7 @@ function renderBoard(view) {
   const latestWrap = $("latest-discard-wrap");
   syncDiscardPrompt(view, {
     mySeat: ui.mySeat,
+    isSpectator: ui.isSpectator,
     dealing: ui.dealing,
     latestDiscardVisible: !!(latestWrap && !latestWrap.hidden),
   });
@@ -799,7 +1059,13 @@ function renderBoard(view) {
   for (let seat = 0; seat < 4; seat += 1) {
     const visual = visualOf(seat);
     const player = ui.players[seat] || emptySeat(seat);
-    $(`card-p${visual}`).classList.toggle("active", view.currentTurn === seat && view.phase !== "settlement");
+    const card = $(`card-p${visual}`);
+    const isTakeover = !!(player && !player.isAi && !player.isEmpty && (player.aiTakeover === true || player.connected === false));
+    card.dataset.seat = String(seat);
+    card.classList.toggle("active", view.currentTurn === seat && view.phase !== "settlement");
+    card.classList.toggle("is-takeover", isTakeover);
+    const takeoverNode = $(`takeover-p${visual}`);
+    if (takeoverNode) takeoverNode.hidden = !isTakeover;
     $(`wind-p${visual}`).textContent = seatWind(seat, view.dealerSeat);
     $(`name-p${visual}`).textContent = player.name || "座位";
     const scoreNode = $(`score-p${visual}`);
@@ -834,7 +1100,7 @@ function renderBoard(view) {
     const river = $(`river-p${visual}`);
     river.replaceChildren();
     const riverTiles = view.rivers[seat] || [];
-    const selectedCode = selectedHandCode(view);
+    const selectedCode = ui.isSpectator ? null : selectedHandCode(view);
     riverTiles.forEach((tile, idx) => {
       const node = tileFace(tile, true, false);
       if (view.lastDiscard && view.lastDiscard.seat === seat && idx === riverTiles.length - 1) {
@@ -863,26 +1129,46 @@ function renderBoard(view) {
       }
     }
   }
-  const hand = view.myHand.map((tile) => ({ ...tile }));
-  const drawn = view.drawnTileId == null ? null : hand.find((tile) => tile.id === view.drawnTileId);
+  const viewSeat = activeViewSeat();
+  const rawBottomHand = ui.isSpectator
+    ? ((Array.isArray(view.allHands) && Array.isArray(view.allHands[viewSeat])) ? view.allHands[viewSeat] : (view.myHand || []))
+    : (view.myHand || []);
+  const hand = rawBottomHand.map((tile) => ({ ...tile }));
+  let drawn = null;
+  if (ui.isSpectator) {
+    if (view.currentTurn === viewSeat && view.drawnTile) {
+      for (let i = hand.length - 1; i >= 0; i -= 1) {
+        if (tileCode(hand[i]) === view.drawnTile) {
+          drawn = hand[i];
+          break;
+        }
+      }
+    }
+  } else {
+    drawn = view.drawnTileId == null ? null : hand.find((tile) => tile.id === view.drawnTileId);
+  }
   const rest = hand.filter((tile) => !drawn || tile.id !== drawn.id);
   sortHand(rest);
   const handBox = $("hand-p0");
   const drawnBox = $("drawn-p0");
   handBox.replaceChildren();
   drawnBox.replaceChildren();
-  const canDiscard = !ui.dealing && view.selfActions && view.selfActions.canDiscard && view.currentTurn === ui.mySeat;
-  if (ui.selectedHandId != null && !(view.myHand || []).some((tile) => tile.id === ui.selectedHandId)) {
+  const canDiscard = !ui.isSpectator && !ui.dealing && view.selfActions && view.selfActions.canDiscard && view.currentTurn === ui.mySeat;
+  if (ui.isSpectator || (ui.selectedHandId != null && !(view.myHand || []).some((tile) => tile.id === ui.selectedHandId))) {
     ui.selectedHandId = null;
   }
-  const attachHand = (tile) => handTile(tile, canDiscard);
+  const attachHand = (tile) => (ui.isSpectator ? tileFace(tile, false, false) : handTile(tile, canDiscard));
   rest.forEach((tile) => handBox.appendChild(attachHand(tile)));
   if (drawn) drawnBox.appendChild(attachHand(drawn));
+  renderSeatChatBubbles();
   renderActions(view);
   const hint = $("hint");
   if (ui.drawRevealVisible && view.settlement && view.settlement.kind === "draw") hint.textContent = "流局開牌，睇吓各家手牌";
   else if (view.phase === "settlement") hint.textContent = view.settlement && view.settlement.kind === "draw" ? "呢局冇人食糊，流局啦" : "計緊分啦";
-  else if (view.claim) {
+  else if (ui.isSpectator) {
+    const watched = ui.players[viewSeat];
+    hint.textContent = watched && watched.name ? `觀戰中：正睇緊 ${watched.name} 嘅牌` : "觀戰中";
+  } else if (view.claim) {
     const secs = claimSecondsLeft();
     if (view.claim.actions.includes("win-low") && !view.claim.actions.includes("win")) {
       hint.textContent = secs != null ? `仲未夠番呀，再諗過？（仲有 ${secs} 秒）` : "仲未夠番呀";
@@ -895,7 +1181,7 @@ function renderBoard(view) {
   else hint.textContent = "";
   const payout = (view.log || []).slice().reverse().find((ev) => ev.type === "kong_payout");
   if (payout && payout.note && view.phase !== "settlement") {
-    if (!view.claim && !(view.currentTurn === ui.mySeat && view.phase === "discard")) {
+    if (!view.claim && !(view.currentTurn === ui.mySeat && view.phase === "discard") && !ui.isSpectator) {
       hint.textContent = payout.note;
     }
   }
@@ -904,7 +1190,7 @@ function renderBoard(view) {
 }
 
 function selectedHandCode(view) {
-  if (ui.selectedHandId == null || !view || !view.myHand) return null;
+  if (ui.isSpectator || ui.selectedHandId == null || !view || !view.myHand) return null;
   const tile = view.myHand.find((item) => item.id === ui.selectedHandId);
   return tile ? tileCode(tile) : null;
 }
@@ -914,7 +1200,7 @@ function clearHandSelection() {
 }
 
 function onSelectHandTile(tile) {
-  if (ui.busy || ui.dealing || !tile) return;
+  if (ui.isSpectator || ui.busy || ui.dealing || !tile) return;
   if (ui.selectedHandId === tile.id) ui.selectedHandId = null;
   else ui.selectedHandId = tile.id;
   const view = currentView();
@@ -922,7 +1208,7 @@ function onSelectHandTile(tile) {
 }
 
 function onConfirmDiscard() {
-  if (ui.busy || ui.dealing) return;
+  if (ui.isSpectator || ui.busy || ui.dealing) return;
   const view = currentView();
   if (!view || !view.selfActions || !view.selfActions.canDiscard || view.currentTurn !== ui.mySeat) return;
   const tile = (view.myHand || []).find((item) => item.id === ui.selectedHandId);
@@ -933,7 +1219,7 @@ function onConfirmDiscard() {
 
 function handTile(tile, canDiscard) {
   const node = tileFace(tile, false, false);
-  if (!ui.dealing) {
+  if (!ui.dealing && !ui.isSpectator) {
     node.classList.add("selectable");
     if (canDiscard) node.classList.add("playable");
     if (ui.selectedHandId === tile.id) node.classList.add("selected");
@@ -958,7 +1244,7 @@ function button(label, className, onClick, disabled = false) {
 function renderActions(view) {
   const panel = $("actions");
   panel.replaceChildren();
-  if (ui.dealing || !view) return;
+  if (ui.dealing || ui.isSpectator || !view) return;
   if (view.claim && claimIsActionable(view.claim)) {
     const revealing = isAiDiscardRevealPending();
     if (!revealing) startClaimWindow(view);
@@ -1508,6 +1794,9 @@ function hookTitleLogo() {
 function launchLocal(nextRound) {
   ui.mode = "offline";
   ui.roomId = null;
+  ui.isSpectator = false;
+  ui.watchSeat = 0;
+  ui.spectators = [];
   ui.generation += 1;
   clearTimeout(ui.timer);
   clearTimeout(ui.diceHideTimer);
@@ -1516,10 +1805,11 @@ function launchLocal(nextRound) {
   resetDrawBannerState();
   cancelAiReveal();
   clearPaomaziFx();
+  clearAllChatBubbles();
+  closeChatComposer();
   ui._demoForceClaim = null;
   closeModal("modal-score");
-  $("net-banner").classList.remove("show");
-  $("net-banner").textContent = "";
+  showNetBanner("");
   preloadFxForCurrentVariant();
   if (!ui.match || !nextRound) {
     // 開新遊戲／開新房／重新開枱：四人由 0 分重新計。下一局走 prepareNextRound 累積。輸咗可以係負數。
@@ -1779,19 +2069,28 @@ function onAdded(code) {
 }
 
 function onClaim(response) {
+  if (ui.busy || ui.isSpectator) return;
   if (ui.mode === "online") {
+    if (!ui.netView || !ui.roomId) return;
+    const panel = $("actions");
+    if (panel) panel.querySelectorAll("button").forEach((btn) => { btn.disabled = true; });
     clearClaimWindow();
+    cancelAiReveal();
     const version = ui.netView.version;
-    if (response.action === "pass") onlineAction(() => Net.passClaim(ui.roomId, version));
-    else if (response.action === "win") onlineAction(() => Net.winHand(ui.roomId, version));
-    else if (response.action === "pong") onlineAction(() => Net.claimPong(ui.roomId, version));
-    else if (response.action === "kong") onlineAction(() => Net.claimKong(ui.roomId, "", version));
+    const opts = { allowBenignClaimRace: response.action === "pass" };
+    if (response.action === "pass") onlineAction(() => Net.passClaim(ui.roomId, version), opts);
+    else if (response.action === "win") onlineAction(() => Net.winHand(ui.roomId, version), opts);
+    else if (response.action === "pong") onlineAction(() => Net.claimPong(ui.roomId, version), opts);
+    else if (response.action === "kong") onlineAction(() => Net.claimKong(ui.roomId, "", version), opts);
     else if (response.action === "chi") {
       const codes = response.combo.tiles.map(tileCode);
-      onlineAction(() => Net.claimChi(ui.roomId, codes[0], codes[1], version));
+      onlineAction(() => Net.claimChi(ui.roomId, codes[0], codes[1], version), opts);
     }
     return;
   }
+  if (!ui.match) return;
+  clearAiRevealTimer();
+  ui.aiRevealActive = false;
   const prevSeq = ui.match.eventSeq || 0;
   answerClaim(ui.match, ui.mySeat, response, { defer: true });
   if (humanStillDeciding(ui.match) || actionableOpenClaims(ui.match).length) {
@@ -1901,8 +2200,14 @@ function showSettlement(settlement) {
     pays.appendChild(row);
     if (settlement.scores && settlement.scores[index] != null) playerItem.score = settlement.scores[index];
   });
-  $("btn-next").textContent = ui.mode === "online" && !ui.isHost ? "等待房主開下一局" : "下一局";
-  $("btn-next").disabled = ui.mode === "online" && !ui.isHost;
+  const hostDisconnected = ui.mode === "online" && !ui.isHost && !ui.isSpectator
+    && ui.players && ui.players[0] && !ui.players[0].isAi
+    && (ui.players[0].aiTakeover === true || ui.players[0].connected === false);
+  const canStartNext = ui.mode !== "online" || (!ui.isSpectator && (ui.isHost || hostDisconnected));
+  $("btn-next").textContent = ui.isSpectator
+    ? "觀戰中 · 等待下一局"
+    : (!canStartNext ? "等待房主開下一局" : "下一局");
+  $("btn-next").disabled = !canStartNext;
   openModal("modal-score");
 }
 
@@ -2078,9 +2383,36 @@ async function joinOnline() {
     window.alert(result.message || "入房唔成喎");
     return;
   }
+  clearAllChatBubbles();
+  const wasSpectator = !!result.view.isSpectator;
+  if (wasSpectator) {
+    const turn = Number(result.view.currentTurn);
+    ui.watchSeat = Number.isInteger(turn) && turn >= 0 && turn <= 3 ? turn : 0;
+  }
   applyRoom(result.view, false);
-  show("screen-waiting");
-  renderWaiting();
+  const inProgress = result.view.status === "playing"
+    || result.view.status === "settlement"
+    || result.view.phase === "discard"
+    || result.view.phase === "claim"
+    || result.view.phase === "rob"
+    || result.view.phase === "settlement"
+    || result.view.phase === "dice";
+  if (inProgress || ui.isSpectator) {
+    show("screen-game");
+    setDiceShown(false);
+    renderBoard(ui.netView);
+    if (ui.netView.phase === "settlement") showOnlineSettlementSafely(ui.netView);
+    else if (ui.netView.claim && !ui.isSpectator) startClaimWindow(ui.netView);
+    syncDisconnectNotice(ui.netView);
+    if (ui.isSpectator) {
+      showNetBanner("已加入觀看牌局，點選上方或牌桌玩家可自由切換觀看手牌。", 4500);
+    } else {
+      showNetBanner("歡迎返嚟！已恢復你的座位，繼續自己的牌局。", 4000);
+    }
+  } else {
+    show("screen-waiting");
+    renderWaiting();
+  }
   attachOnlineReconnect();
 }
 
@@ -2088,8 +2420,13 @@ function applyRoom(view, hostHint) {
   ui.mode = "online";
   ui.roomId = view.roomId;
   ui.roomCode = view.code;
-  ui.mySeat = view.mySeat;
-  ui.isHost = view.amHost != null ? view.amHost : hostHint;
+  ui.isSpectator = !!view.isSpectator;
+  ui.spectators = Array.isArray(view.spectators) ? view.spectators : [];
+  ui.mySeat = view.mySeat != null ? view.mySeat : 0;
+  if (ui.isSpectator && (!Number.isInteger(ui.watchSeat) || ui.watchSeat < 0 || ui.watchSeat > 3)) {
+    ui.watchSeat = 0;
+  }
+  ui.isHost = ui.isSpectator ? false : (view.amHost != null ? view.amHost : hostHint);
   ui.minFan = view.rules.minFan;
   ui.maxFan = view.rules.maxFan;
   ui.includeFlowers = view.rules.includeFlowers;
@@ -2137,11 +2474,14 @@ function adaptView(view) {
   const reviveHand = (tiles = []) => (tiles || []).map((tile, index) => (
     tile && typeof tile === "object" ? { ...tile } : parseCode(tile, index + 1)
   ));
+  const allHands = Array.isArray(view.allHands)
+    ? view.allHands.map((seatHand) => reviveHand(seatHand))
+    : null;
   const revealedSource = view.revealedHands
     || (view.settlement && view.settlement.kind === "draw" ? view.settlement.revealedHands : null);
   const revealedHands = Array.isArray(revealedSource)
-    ? revealedSource.map((hand) => {
-      const tiles = reviveHand(hand);
+    ? revealedSource.map((seatHand) => {
+      const tiles = reviveHand(seatHand);
       sortHand(tiles);
       return tiles;
     })
@@ -2149,6 +2489,7 @@ function adaptView(view) {
   return {
     ...view,
     myHand: hand,
+    allHands,
     revealedHands,
     drawnTileId,
     melds: (view.melds || [[], [], [], []]).map((list) => list.map((meld) => ({
@@ -2182,6 +2523,10 @@ function leaveOnlineRoomToLobby() {
   clearTimeout(ui.diceHideTimer);
   ui.diceVisible = false;
   ui.localDisconnectNotice = false;
+  ui.isSpectator = false;
+  ui.watchSeat = 0;
+  ui.spectators = [];
+  ui.lastTakeoverKey = "";
   clearDisconnectAutoLeave();
   closeModal("modal-disconnect");
   closeModal("modal-score");
@@ -2190,13 +2535,14 @@ function leaveOnlineRoomToLobby() {
   resetDrawBannerState();
   cancelAiReveal();
   clearPaomaziFx();
+  clearAllChatBubbles();
+  closeChatComposer();
   clearViewPoll();
+  showNetBanner("");
   const roomId = ui.mode === "online" ? ui.roomId : null;
   if (roomId) {
     ui.mode = "offline";
     ui.roomId = null;
-    $("net-banner").classList.remove("show");
-    $("net-banner").textContent = "";
     Net.unsubscribe().catch(() => {});
     Net.leaveRoom(roomId).catch(() => {});
   }
@@ -2234,33 +2580,39 @@ function showDisconnectLeaveModal(dropped, options = {}) {
   ui.disconnectLeaveTimer = setInterval(tick, 1000);
 }
 
+/**
+ * 斷線由電腦暫代：唔再彈出離房倒數或踢走其他玩家。
+ * 喺橫幅輕量提示邊位暫時由電腦代打，原玩家重新輸入房號可隨時歸位繼續。
+ */
 function syncDisconnectNotice(view) {
   if (ui.mode !== "online") return;
-  const dropped = shouldNotifyLeaveAfterDisconnect(view) ? findDroppedHumans(view) : [];
-  if (dropped.length) {
-    if (!ui.disconnectLeaveTimer && !($("modal-disconnect") && $("modal-disconnect").classList.contains("active"))) {
-      showDisconnectLeaveModal(dropped);
-    } else if ($("disconnect-message")) {
-      $("disconnect-message").textContent = disconnectLeaveMessage(dropped);
-    }
-    return;
-  }
-  if (ui.localDisconnectNotice) {
-    if (!($("modal-disconnect") && $("modal-disconnect").classList.contains("active"))) {
-      showDisconnectLeaveModal([], { seconds: HUMAN_DISCONNECT_SEC });
-    }
-    return;
-  }
   closeModal("modal-disconnect");
   clearDisconnectAutoLeave();
+  const phase = view && view.phase;
+  if (!phase || phase === "waiting") {
+    ui.lastTakeoverKey = "";
+    return;
+  }
+  const taken = findTakeoverHumans(view);
+  const key = taken.map((p) => `${p.seat}:${p.name}`).join(",");
+  if (taken.length) {
+    if (key !== ui.lastTakeoverKey) {
+      ui.lastTakeoverKey = key;
+      showNetBanner(aiTakeoverMessage(taken), 5000);
+    }
+  } else if (ui.lastTakeoverKey) {
+    ui.lastTakeoverKey = "";
+    showNetBanner("斷線玩家已返嚟，繼續牌局！", 3500);
+  }
 }
 
 function attachOnlineReconnect() {
   Net.unsubscribe().catch(() => {});
   const roomId = ui.roomId;
+  const onChat = (chat) => showChatBubble(chat);
   const retry = () => {
     if (ui.mode !== "online" || ui.roomId !== roomId) return;
-    Net.subscribe(roomId, () => refreshOnline());
+    Net.subscribe(roomId, () => refreshOnline(), onChat);
     refreshOnline();
   };
   Net.attachRoomReconnect({
@@ -2268,26 +2620,23 @@ function attachOnlineReconnect() {
     onRetrying: ({ remain }) => {
       if (ui.mode !== "online" || ui.roomId !== roomId) return;
       const sec = Math.max(1, Math.ceil(remain / 1000));
-      $("net-banner").textContent = `線唔穩，再試緊接通（約 ${sec} 秒）…`;
-      $("net-banner").classList.add("show");
+      showNetBanner(`線唔穩，再試緊接通（約 ${sec} 秒）…`);
     },
     onFormalDisconnect: () => {
       if (ui.mode !== "online" || ui.roomId !== roomId) return;
-      $("net-banner").textContent = "你已經斷線超過 10 秒，未能接通。請離開房間；其他同學會一齊收到通知。";
-      $("net-banner").classList.add("show");
       ui.localDisconnectNotice = true;
-      showDisconnectLeaveModal([], { seconds: HUMAN_DISCONNECT_SEC });
+      const codeHint = ui.roomCode ? `（房號 ${ui.roomCode}）` : "";
+      showNetBanner(`網絡暫時斷線，已由電腦暫代你的位置；網絡恢復會自動重連，或可重新輸入房號${codeHint}繼續牌局。`);
     },
     onRecovered: () => {
       if (ui.mode !== "online" || ui.roomId !== roomId) return;
-      $("net-banner").classList.remove("show");
-      $("net-banner").textContent = "";
       ui.localDisconnectNotice = false;
       closeModal("modal-disconnect");
       clearDisconnectAutoLeave();
+      showNetBanner("");
     },
   });
-  Net.subscribe(roomId, () => refreshOnline());
+  Net.subscribe(roomId, () => refreshOnline(), onChat);
   startViewPoll();
 }
 
@@ -2305,41 +2654,50 @@ async function refreshOnline(options = {}) {
     const result = await Net.getGameView(roomId);
     if (ui.mode !== "online" || ui.roomId !== roomId) return;
     if (!result.ok) {
-      // 輪詢失敗只重試，唔走 t153 斷線 10 秒離房；訂閱觸發嘅 refresh 維持原有重連邏輯。
       if (fromPoll) {
         scheduleViewPollRetry(VIEW_POLL_RETRY_MS);
         return;
       }
       const state = Net.noteRoomLinkFail();
       if (state && state.formal) {
-        $("net-banner").textContent = "你已經斷線超過 10 秒，未能接通。請離開房間；其他同學會一齊收到通知。";
-        $("net-banner").classList.add("show");
         ui.localDisconnectNotice = true;
-        showDisconnectLeaveModal([], { seconds: HUMAN_DISCONNECT_SEC });
+        const codeHint = ui.roomCode ? `（房號 ${ui.roomCode}）` : "";
+        showNetBanner(`網絡暫時斷線，已由電腦暫代你的位置；網絡恢復會自動重連，或可重新輸入房號${codeHint}繼續牌局。`);
       } else if (!state || !state.retrying) {
-        $("net-banner").textContent = "線唔穩，再試緊接通…";
-        $("net-banner").classList.add("show");
+        showNetBanner("線唔穩，再試緊接通…");
         Net.noteRoomLinkFail();
       }
       return;
     }
     if (!fromPoll) {
       Net.noteRoomLinkOk();
-      $("net-banner").classList.remove("show");
+      if (ui.localDisconnectNotice) showNetBanner("");
       ui.localDisconnectNotice = false;
     } else {
       Net.noteRoomLinkOk();
+      if (ui.localDisconnectNotice) {
+        ui.localDisconnectNotice = false;
+        showNetBanner("");
+      }
     }
     const previousView = ui.netView;
     const previous = previousView ? previousView.eventSeq : 0;
     const transition = describeOnlineViewTransition(previousView, result.view);
     const poll = fromPoll ? describeViewPoll(previousView, result.view) : null;
     if (poll && poll.skippedUnchanged) {
+      const prevTakeoverSig = JSON.stringify((previousView && previousView.players || []).map((p) => [p.aiTakeover, p.connected]));
+      const nextTakeoverSig = JSON.stringify((result.view && result.view.players || []).map((p) => [p.aiTakeover, p.connected]));
       applyRoom(result.view, ui.isHost);
       syncDisconnectNotice(ui.netView);
+      syncRecentChats(ui.netView);
+      if (prevTakeoverSig !== nextTakeoverSig && ui.netView) {
+        if ($("screen-game").classList.contains("active")) renderBoard(ui.netView);
+        else if ($("screen-waiting").classList.contains("active")) renderWaiting();
+      }
       return;
     }
     applyRoom(result.view, ui.isHost);
+    syncRecentChats(ui.netView);
     if (transition.closeSettlement || transition.enterNextHand) {
       closeModal("modal-score");
       resetDrawBannerState();
@@ -2385,18 +2743,35 @@ function playNetEvent(event) {
     speak(event.seat, "self");
     SoundManager.playVictory();
   }
+  if (event.type === "ai_takeover" && event.name) {
+    showNetBanner(`「${event.name}」暫時斷線，已由電腦暫代；重新輸入房號即可返嚟繼續牌局。`, 5000);
+  }
+  if (event.type === "player_rejoined" && event.name) {
+    showNetBanner(`「${event.name}」已經返嚟，繼續自己的牌局！`, 4000);
+  }
   maybePlayPaomaziFx(event);
 }
 
-async function onlineAction(fn) {
+function isBenignClaimRaceError(message) {
+  const text = String(message || "");
+  return /version|你已經應過|而家冇牌可以食|冇呢個回應/i.test(text);
+}
+
+async function onlineAction(fn, options = {}) {
+  if (ui.busy) return;
   ui.busy = true;
+  let needRefreshAfter = false;
   try {
     const result = await fn();
     if (!result.ok) {
-      if (String(result.message || "").includes("version")) await refreshOnline();
-      else window.alert(result.message || "呢吓唔得喎，再試過啦。");
+      if (isBenignClaimRaceError(result.message) || options.allowBenignClaimRace) {
+        needRefreshAfter = true;
+      } else {
+        showNetBanner(result.message || "呢吓唔得喎，再試過啦。", 3500);
+      }
       return;
     }
+    if (!result.view) return;
     const previousView = ui.netView;
     const transition = describeOnlineViewTransition(previousView, result.view);
     applyRoom(result.view, ui.isHost);
@@ -2407,9 +2782,12 @@ async function onlineAction(fn) {
     const revealing = beginOnlineViewPresentation(previousView, result.events || [], transition);
     if (!revealing) showOnlineSettlementSafely(ui.netView);
     syncDisconnectNotice(ui.netView);
+    syncRecentChats(ui.netView);
+  } catch (err) {
+    needRefreshAfter = true;
   } finally {
     ui.busy = false;
-    if (ui.pendingOnlineRefresh && !ui.aiRevealActive) {
+    if ((needRefreshAfter || ui.pendingOnlineRefresh) && !ui.aiRevealActive) {
       ui.pendingOnlineRefresh = false;
       refreshOnline();
     }
@@ -2508,6 +2886,54 @@ function bind() {
   $("btn-leave").addEventListener("click", () => leaveOnlineRoomToLobby());
   const disconnectLeave = $("btn-disconnect-leave");
   if (disconnectLeave) disconnectLeave.addEventListener("click", () => leaveOnlineRoomToLobby());
+
+  // 對話輸入與快捷語句
+  const chatToggle = $("btn-chat-toggle");
+  if (chatToggle) {
+    chatToggle.addEventListener("click", () => {
+      const box = $("chat-composer");
+      if (box && box.hidden) openChatComposer();
+      else closeChatComposer();
+    });
+  }
+  const chatClose = $("btn-chat-close");
+  if (chatClose) chatClose.addEventListener("click", closeChatComposer);
+  const chatForm = $("chat-form");
+  if (chatForm) {
+    chatForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const input = $("chat-input");
+      if (input) sendChatMessage(input.value);
+    });
+  }
+  const chatQuick = $("chat-quick-row");
+  if (chatQuick) {
+    chatQuick.querySelectorAll(".chat-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        if (chip.dataset.msg) sendChatMessage(chip.dataset.msg);
+      });
+    });
+  }
+  const chatInput = $("chat-input");
+  if (chatInput) {
+    chatInput.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeChatComposer();
+    });
+  }
+
+  // 觀戰模式下，點選牌桌任何一位對手名牌都可即時切換觀看其手牌
+  [1, 2, 3].forEach((visual) => {
+    const card = $(`card-p${visual}`);
+    if (!card) return;
+    card.addEventListener("click", () => {
+      if (!ui.isSpectator) return;
+      const seat = Number(card.dataset.seat);
+      if (Number.isInteger(seat) && seat >= 0 && seat <= 3) {
+        selectWatchSeat(seat);
+      }
+    });
+  });
+
   $("btn-ready").addEventListener("click", async () => {
     if (ui.mode === "online") {
       await onlineAction(() => Net.toggleReady(ui.roomId));
@@ -2532,6 +2958,7 @@ function bind() {
     try { await navigator.clipboard.writeText(ui.roomCode); } catch (err) { /* ignore */ }
   });
   $("btn-next").addEventListener("click", async () => {
+    if (ui.isSpectator) return;
     if (ui.mode === "online") {
       await onlineAction(() => Net.startRound(ui.roomId));
       closeModal("modal-score");
@@ -3124,6 +3551,34 @@ async function boot() {
       if (view) renderBoard(view);
       return true;
     },
+    chatBubbleMs: () => ui.chatBubbleMs,
+    setChatBubbleMs(ms) { ui.chatBubbleMs = Math.max(0, Number(ms) || 0); },
+    sendChat: (text) => sendChatMessage(text),
+    showChatBubble: (msg) => showChatBubble(msg),
+    selectWatchSeat: (seat) => selectWatchSeat(seat),
+    spectatorState: () => ({
+      isSpectator: !!ui.isSpectator,
+      watchSeat: activeViewSeat(),
+      spectators: ui.spectators || [],
+      barHidden: !!($("spectator-bar") && $("spectator-bar").hidden),
+    }),
+    plantSpectatorView(view) {
+      if (!view) return false;
+      ui.mode = "online";
+      ui.roomId = view.roomId || "spec-demo";
+      ui.roomCode = view.code || "88888";
+      ui.watchSeat = view.watchSeat != null ? view.watchSeat : 0;
+      applyRoom({ ...view, isSpectator: true }, false);
+      show("screen-game");
+      $("screen-game").classList.remove("is-dealing");
+      ui.dealing = false;
+      setDiceShown(false);
+      renderBoard(ui.netView);
+      return window.__mjTest.spectatorState();
+    },
+    findTakeoverHumans,
+    aiTakeoverMessage,
+    aiTakeoverSec: AI_TAKEOVER_SEC,
   };
   const stored = Net.loadStoredConfig();
   if (stored.url) $("sb-url").value = stored.url;

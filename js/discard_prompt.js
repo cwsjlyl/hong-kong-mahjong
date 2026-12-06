@@ -12,7 +12,7 @@ export const DISCARD_PROMPT_SRC = "assets/ui/discard-prompt.png";
  * @param {{ mySeat?: number, dealing?: boolean }} [options]
  */
 export function isLocalDiscardTurn(view, options = {}) {
-  if (!view || options.dealing) return false;
+  if (!view || options.dealing || options.isSpectator || view.isSpectator) return false;
   if (view.phase !== "discard") return false;
   if (view.currentTurn !== options.mySeat) return false;
   if (view.selfActions && view.selfActions.canDiscard === false) return false;

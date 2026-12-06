@@ -129,7 +129,7 @@ function loadSingleImage(src) {
 /** 取得所有必須預載嘅資源清單（牌面、牌背、頭像、背景、標題圖、氣泡；缺檔唔會卡死進度條） */
 export function getAllPreloadUrls() {
   const urls = new Set([
-    UI_ASSETS.lobbyBg,
+    "assets/ui/lobby-bright.png",
     UI_ASSETS.tableBg,
     UI_ASSETS.titleLogo,
     UI_ASSETS.discardPrompt,

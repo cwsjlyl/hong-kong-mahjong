@@ -57,6 +57,7 @@
         <span class="dot" id="db-dot"></span>
         <span id="db-status-text">連線中</span>
       </div>
+      <button class="btn-icon btn-quit-top" id="btn-quit" type="button" title="離開牌局">離開</button>
       <button class="btn-icon" id="btn-sound-toggle" type="button">音效開</button>
       <button class="btn-icon" id="btn-settings" type="button" title="設定">設定</button>
     </div>
@@ -225,13 +226,24 @@
     <section id="screen-game" class="screen">
       <div id="net-banner" class="net-banner"></div>
 
+      <!-- 觀戰模式選擇列：開局後輸入房號加入觀看牌局，可自由選擇觀看任何一位玩家的牌 -->
+      <div id="spectator-bar" class="spectator-bar" hidden>
+        <span class="spectator-badge" id="spectator-badge">👁 觀戰中</span>
+        <div class="spectator-seats" id="spectator-seats" role="group" aria-label="選擇觀看玩家"></div>
+      </div>
+
+      <!-- 觀戰者對話氣泡（非四位座上玩家時顯示） -->
+      <div id="spectator-chat-bubble" class="spectator-chat-bubble" role="status" aria-live="polite" hidden></div>
+
       <div class="felt" id="felt">
         <!-- 對家（北位視覺） -->
         <div class="opp north" id="seat-p2">
           <div class="player-card" id="card-p2">
             <div class="wind-badge" id="wind-p2"></div>
+            <div class="takeover-tag" id="takeover-p2" hidden>電腦暫代</div>
             <div class="avatar-md" id="avatar-p2"></div>
             <div class="player-info">
+              <div class="chat-bubble" id="chat-p2" role="status" aria-live="polite" hidden></div>
               <div class="name" id="name-p2"></div>
               <div class="score" id="score-p2"></div>
             </div>
@@ -247,8 +259,10 @@
         <div class="opp west" id="seat-p3">
           <div class="player-card" id="card-p3">
             <div class="wind-badge" id="wind-p3"></div>
+            <div class="takeover-tag" id="takeover-p3" hidden>電腦暫代</div>
             <div class="avatar-md" id="avatar-p3"></div>
             <div class="player-info">
+              <div class="chat-bubble" id="chat-p3" role="status" aria-live="polite" hidden></div>
               <div class="name" id="name-p3"></div>
               <div class="score" id="score-p3"></div>
             </div>
@@ -284,8 +298,10 @@
         <div class="opp east" id="seat-p1">
           <div class="player-card" id="card-p1">
             <div class="wind-badge" id="wind-p1"></div>
+            <div class="takeover-tag" id="takeover-p1" hidden>電腦暫代</div>
             <div class="avatar-md" id="avatar-p1"></div>
             <div class="player-info">
+              <div class="chat-bubble" id="chat-p1" role="status" aria-live="polite" hidden></div>
               <div class="name" id="name-p1"></div>
               <div class="score" id="score-p1"></div>
             </div>
@@ -296,19 +312,37 @@
         </div>
       </div>
 
+      <!-- 浮動對話輸入列 -->
+      <div id="chat-composer" class="chat-composer" hidden>
+        <div class="chat-quick-row" id="chat-quick-row">
+          <button type="button" class="chat-chip" data-msg="快啲出牌啦！">快啲出牌啦！</button>
+          <button type="button" class="chat-chip" data-msg="好牌！">好牌！</button>
+          <button type="button" class="chat-chip" data-msg="唔好意思～">唔好意思～</button>
+          <button type="button" class="chat-chip" data-msg="食糊啦！">食糊啦！</button>
+          <button type="button" class="chat-chip" data-msg="哈哈😄">哈哈😄</button>
+        </div>
+        <form id="chat-form" class="chat-form" autocomplete="off">
+          <input id="chat-input" type="text" maxlength="60" placeholder="輸入對話內容…">
+          <button type="submit" class="btn btn-gold btn-chat-send" id="btn-chat-send">傳送</button>
+          <button type="button" class="btn btn-chat-close" id="btn-chat-close" aria-label="關閉對話">✕</button>
+        </form>
+      </div>
+
       <!-- 底部自家手牌與操作台（平坦木飾描金底座，防遮擋 RWD） -->
       <div class="hand-dock" id="hand-dock">
         <div class="dock-player" id="seat-p0">
           <div class="player-card" id="card-p0">
             <div class="wind-badge" id="wind-p0"></div>
+            <div class="takeover-tag" id="takeover-p0" hidden>電腦暫代</div>
             <div class="avatar-md" id="avatar-p0"></div>
             <div class="player-info">
+              <div class="chat-bubble" id="chat-p0" role="status" aria-live="polite" hidden></div>
               <div class="name" id="name-p0"></div>
               <div class="score" id="score-p0"></div>
             </div>
             <div class="speech" id="speech-p0"></div>
           </div>
-          <button class="btn btn-quit" id="btn-quit" type="button">離開</button>
+          <button class="btn btn-chat-toggle" id="btn-chat-toggle" type="button" title="對話">💬 對話</button>
         </div>
 
         <div class="dock-play">

@@ -11,7 +11,7 @@ export const AI_DISCARD_REVEAL_MS = 2000;
 
 export function isAiSeat(players, seat) {
   const player = Array.isArray(players) ? players[seat] : null;
-  return !!(player && player.isAi && !player.isEmpty);
+  return !!(player && (player.isAi || player.aiTakeover) && !player.isEmpty);
 }
 
 export function tileCodeOf(tile) {

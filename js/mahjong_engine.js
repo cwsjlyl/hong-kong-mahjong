@@ -104,6 +104,7 @@ export function resetTileIds(start = 1) {
 
 export function tileCode(tile) {
   if (!tile) return "";
+  if (typeof tile === "string") return tile;
   if (tile.suit === "w" || tile.suit === "t" || tile.suit === "s") return `${tile.value}${tile.suit}`;
   return String(tile.value);
 }

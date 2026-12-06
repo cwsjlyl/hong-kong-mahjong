@@ -155,6 +155,9 @@ export const SoundManager = {
     source.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
+    source.onended = () => {
+      try { source.disconnect(); filter.disconnect(); gain.disconnect(); } catch (err) { /* ignore */ }
+    };
     source.start(time);
     source.stop(time + decay + 0.02);
 
@@ -167,6 +170,9 @@ export const SoundManager = {
     bodyGain.gain.exponentialRampToValueAtTime(0.001, time + decay);
     body.connect(bodyGain);
     bodyGain.connect(ctx.destination);
+    body.onended = () => {
+      try { body.disconnect(); bodyGain.disconnect(); } catch (err) { /* ignore */ }
+    };
     body.start(time);
     body.stop(time + decay + 0.02);
   },

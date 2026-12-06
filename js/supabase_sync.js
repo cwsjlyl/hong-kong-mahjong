@@ -137,12 +137,34 @@ export async function clearConfig() {
   return autoConnect();
 }
 
+const CLIENT_TOKEN_KEY = "mj_client_token";
+
+export function getClientToken() {
+  try {
+    let tok = localStorage.getItem(CLIENT_TOKEN_KEY);
+    if (!tok) {
+      tok = (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+        ? crypto.randomUUID()
+        : `mj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem(CLIENT_TOKEN_KEY, tok);
+    }
+    return tok;
+  } catch (err) {
+    return "";
+  }
+}
+
 async function call(name, args) {
   if (!client) return { ok: false, message: "未連線，而家係單機模式。" };
   const { data, error } = await client.rpc(name, args);
   if (error) return { ok: false, message: error.message || "動作失敗" };
   if (data && data.ok === false) return { ok: false, message: data.message || "動作失敗" };
-  return { ok: true, view: data.view, events: data.events || [] };
+  return {
+    ok: true,
+    view: data ? data.view : null,
+    events: (data && data.events) || [],
+    chat: data && data.chat ? data.chat : null,
+  };
 }
 
 function looksLikeMissingChongArg(message) {
@@ -150,6 +172,11 @@ function looksLikeMissingChongArg(message) {
   return /p_chong_mode|chong_mode|could not find the function/i.test(text)
     || /function public\.create_room/i.test(text)
     || /schema cache/i.test(text);
+}
+
+function looksLikeMissingJoinTokenArg(message) {
+  const text = String(message || "");
+  return /p_client_token|could not find the function|function public\.join_room|schema cache/i.test(text);
 }
 
 export async function createRoom(input) {
@@ -164,11 +191,16 @@ export async function createRoom(input) {
     p_avatar: input.avatar,
     p_chong_mode: input.chongMode === "half" ? "half" : "full",
   };
-  const result = await call("create_room", args);
-  if (result.ok || !looksLikeMissingChongArg(result.message)) return result;
-  // 新參數未部署時退回舊簽名；舊房／舊函數會當全銃制（或仍用舊三家均付，直至遷移上線）。
-  delete args.p_chong_mode;
-  return call("create_room", args);
+  let result = await call("create_room", args);
+  if (!result.ok && looksLikeMissingChongArg(result.message)) {
+    // 新參數未部署時退回舊簽名；舊房／舊函數會當全銃制（或仍用舊三家均付，直至遷移上線）。
+    delete args.p_chong_mode;
+    result = await call("create_room", args);
+  }
+  if (result.ok && result.view && result.view.roomId) {
+    registerReconnectToken(result.view.roomId).catch(() => {});
+  }
+  return result;
 }
 
 /** 連線跑馬仔。函數未部署時回傳失敗，由大廳改為本機開房。唔會改現有 create_room 參數。 */
@@ -178,7 +210,12 @@ export async function createPaoMaZaiRoom(input) {
     p_name: input.name,
     p_avatar: input.avatar,
   });
-  if (result.ok) return result;
+  if (result.ok) {
+    if (result.view && result.view.roomId) {
+      registerReconnectToken(result.view.roomId).catch(() => {});
+    }
+    return result;
+  }
   return {
     ok: false,
     message: result.message
@@ -187,7 +224,22 @@ export async function createPaoMaZaiRoom(input) {
   };
 }
 
-export function joinRoom(input) {
+export function registerReconnectToken(roomId) {
+  const token = getClientToken();
+  if (!client || !roomId || !token) return Promise.resolve({ ok: false });
+  return call("register_reconnect_token", { p_room_id: roomId, p_token: token }).catch(() => ({ ok: false }));
+}
+
+export async function joinRoom(input) {
+  const token = getClientToken();
+  const withToken = {
+    p_code: input.code,
+    p_name: input.name,
+    p_avatar: input.avatar,
+    p_client_token: token,
+  };
+  const result = await call("join_room", withToken);
+  if (result.ok || !looksLikeMissingJoinTokenArg(result.message)) return result;
   return call("join_room", { p_code: input.code, p_name: input.name, p_avatar: input.avatar });
 }
 
@@ -243,36 +295,100 @@ export function drawTile(roomId, version) {
   return call("draw_tile", { p_room_id: roomId, p_version: version });
 }
 
+export async function sendChat(roomId, body, meta = {}) {
+  const cleaned = String(body || "").trim().slice(0, 60);
+  if (!cleaned) return { ok: false, message: "訊息唔可以係空白" };
+  const localId = `b-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const payload = {
+    id: localId,
+    seat: meta.isSpectator ? null : (Number.isInteger(meta.seat) ? meta.seat : null),
+    senderName: String(meta.senderName || "").slice(0, 12) || "雀友",
+    body: cleaned,
+    isSpectator: !!meta.isSpectator,
+    createdAt: new Date().toISOString(),
+  };
+  if (channel) {
+    try {
+      channel.send({ type: "broadcast", event: "chat", payload });
+    } catch (err) { /* ignore broadcast send errors */ }
+  }
+  if (!client || !roomId) return { ok: true, chat: payload };
+  const rpcRes = await call("send_chat", { p_room_id: roomId, p_body: cleaned }).catch(() => ({ ok: false }));
+  if (rpcRes && rpcRes.ok && rpcRes.chat) {
+    return { ok: true, chat: rpcRes.chat };
+  }
+  return { ok: true, chat: payload };
+}
+
 export function touch(roomId) {
   if (!client || !roomId) return;
-  client.rpc("touch_presence", { p_room_id: roomId });
+  try {
+    const p = client.rpc("touch_presence", { p_room_id: roomId });
+    if (p && typeof p.catch === "function") p.catch(() => {});
+  } catch (err) { /* ignore transient touch error */ }
 }
+
+let activeChannelToken = 0;
 
 export async function unsubscribe() {
-  if (channel && client) {
-    try { await client.removeChannel(channel); } catch (err) { /* 離開房間時頻道可能已經收咗 */ }
-  }
+  activeChannelToken += 1;
+  const old = channel;
   channel = null;
+  if (old && client) {
+    try { await client.removeChannel(old); } catch (err) { /* 離開房間時頻道可能已經收咗 */ }
+  }
 }
 
-export function subscribe(roomId, onChange) {
+export function subscribe(roomId, onChange, onChat) {
   if (!client) return;
-  if (channel) client.removeChannel(channel);
+  activeChannelToken += 1;
+  const myToken = activeChannelToken;
+  const old = channel;
+  channel = null;
+  if (old) {
+    try { client.removeChannel(old); } catch (err) { /* ignore */ }
+  }
   let pending = 0;
   const fire = () => {
+    if (myToken !== activeChannelToken) return;
     pending += 1;
     const token = pending;
     setTimeout(() => {
-      if (token === pending) onChange();
+      if (myToken === activeChannelToken && token === pending) onChange();
     }, 120);
   };
-  channel = client.channel(`room-${roomId}`)
+  const next = client.channel(`room-${roomId}`, {
+    config: { broadcast: { self: false } },
+  })
+    .on("broadcast", { event: "chat" }, (msg) => {
+      if (myToken !== activeChannelToken) return;
+      if (typeof onChat === "function" && msg && msg.payload) {
+        onChat(msg.payload);
+      }
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_messages", filter: `room_id=eq.${roomId}` }, (change) => {
+      if (myToken !== activeChannelToken) return;
+      const row = change && change.new;
+      if (typeof onChat === "function" && row && row.body) {
+        onChat({
+          id: row.id,
+          seat: row.seat == null ? null : Number(row.seat),
+          senderName: row.sender_name || "雀友",
+          body: row.body,
+          isSpectator: row.seat == null,
+          createdAt: row.created_at,
+        });
+      }
+    })
     .on("postgres_changes", { event: "*", schema: "public", table: "game_public", filter: `room_id=eq.${roomId}` }, fire)
     .on("postgres_changes", { event: "*", schema: "public", table: "room_players", filter: `room_id=eq.${roomId}` }, fire)
     .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `id=eq.${roomId}` }, fire)
+    .on("postgres_changes", { event: "*", schema: "public", table: "room_spectators", filter: `room_id=eq.${roomId}` }, fire)
     .subscribe((status) => {
+      if (myToken !== activeChannelToken) return;
       if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") onChange();
     });
+  channel = next;
 }
 
 export function attachRoomReconnect(hooks) {

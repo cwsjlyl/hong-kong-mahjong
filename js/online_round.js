@@ -91,6 +91,27 @@ export function disconnectLeaveMessage(dropped, options = {}) {
   return `有同學因為網絡問題，等了 ${seconds} 秒都未能返嚟。呢局要停止，請大家離開房間。`;
 }
 
+/** 斷線幾耐由電腦暫代（唔再強制全體離房；原玩家重新輸入房號可繼續牌局）。 */
+export const AI_TAKEOVER_SEC = 15;
+
+export function findTakeoverHumans(view) {
+  const players = Array.isArray(view && view.players) ? view.players : [];
+  return players.filter((player) => (
+    isHumanPlayer(player) && (player.aiTakeover === true || player.connected === false)
+  ));
+}
+
+export function aiTakeoverMessage(players) {
+  const names = (players || []).map((player) => player && player.name).filter(Boolean);
+  if (names.length === 1) {
+    return `「${names[0]}」暫時斷線，已由電腦暫代；重新輸入房號即可返嚟繼續牌局。`;
+  }
+  if (names.length > 1) {
+    return `「${names.join("、")}」暫時斷線，已由電腦暫代；重新輸入房號即可返嚟繼續牌局。`;
+  }
+  return "有玩家暫時斷線，已由電腦暫代；重新輸入房號即可返嚟繼續牌局。";
+}
+
 /** 流動數據可能丟 Realtime 推送；定期拉 view 補漏。遠短過斷線 10 秒，唔好當心跳失敗。 */
 export const VIEW_POLL_MS = 2500;
 export const VIEW_POLL_RETRY_MS = 1000;
