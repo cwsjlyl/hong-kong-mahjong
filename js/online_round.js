@@ -112,6 +112,11 @@ export function aiTakeoverMessage(players) {
   return "有玩家暫時斷線，已由電腦暫代；重新輸入房號即可返嚟繼續牌局。";
 }
 
+export function isRoomTerminatedError(message) {
+  const text = String(message || "");
+  return /找不到房間|找不到呢個房號|牌局已終止|房間已關閉|你唔喺呢間房/i.test(text);
+}
+
 /** 流動數據可能丟 Realtime 推送；定期拉 view 補漏。遠短過斷線 10 秒，唔好當心跳失敗。 */
 export const VIEW_POLL_MS = 2500;
 export const VIEW_POLL_RETRY_MS = 1000;

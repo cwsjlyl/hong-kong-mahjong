@@ -3095,3 +3095,27 @@ body.is-spectator #drawn-p0 .tile {
   border-color: #ffb74d;
 }
 
+/* 全域浮動提示（例如牌局已終止返回大廳時顯示） */
+.global-toast {
+  position: fixed;
+  top: calc(58px + var(--safe-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(420px, 90vw);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(34, 14, 8, 0.94);
+  color: #fff3c4;
+  border: 1.5px solid var(--gold);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+  font-size: 13px;
+  font-weight: 800;
+  text-align: center;
+  z-index: 65;
+  pointer-events: none;
+}
+.global-toast[hidden] {
+  display: none !important;
+}
+
+

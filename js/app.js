@@ -12,6 +12,7 @@ import {
   findDroppedHumans, shouldNotifyLeaveAfterDisconnect, disconnectLeaveMessage,
   HUMAN_DISCONNECT_SEC, PRESENCE_HEARTBEAT_MS, VIEW_POLL_MS, VIEW_POLL_RETRY_MS,
   laggingClientFollowNextRound, AI_TAKEOVER_SEC, findTakeoverHumans, aiTakeoverMessage,
+  isRoomTerminatedError,
 } from "./online_round.js";
 import {
   AI_DISCARD_REVEAL_MS, isAiSeat, lastDiscardCode, lastDiscardIsAi,
@@ -353,6 +354,30 @@ function showNetBanner(text, autoHideMs = 0) {
         node.classList.remove("show");
       }
     }, autoHideMs);
+  }
+}
+
+let globalToastTimer = 0;
+function showGlobalToast(text, durationMs = 4200) {
+  const node = $("global-toast");
+  if (!node) return;
+  if (globalToastTimer) {
+    clearTimeout(globalToastTimer);
+    globalToastTimer = 0;
+  }
+  if (!text) {
+    node.textContent = "";
+    node.hidden = true;
+    return;
+  }
+  node.textContent = text;
+  node.hidden = false;
+  if (durationMs > 0) {
+    globalToastTimer = setTimeout(() => {
+      globalToastTimer = 0;
+      node.textContent = "";
+      node.hidden = true;
+    }, durationMs);
   }
 }
 
@@ -2516,7 +2541,7 @@ function clearDisconnectAutoLeave() {
   }
 }
 
-function leaveOnlineRoomToLobby() {
+function leaveOnlineRoomToLobby(options = {}) {
   clearHandSelection();
   ui.generation += 1;
   clearTimeout(ui.timer);
@@ -2543,12 +2568,33 @@ function leaveOnlineRoomToLobby() {
   if (roomId) {
     ui.mode = "offline";
     ui.roomId = null;
-    Net.unsubscribe().catch(() => {});
-    Net.leaveRoom(roomId).catch(() => {});
+    ui.roomCode = "";
+    if (options.skipRpc) {
+      Net.unsubscribeIfRoom(roomId).catch(() => {});
+    } else {
+      Net.leaveRoom(roomId)
+        .then((res) => {
+          if (res && res.terminated) {
+            Net.broadcastRoomClosed(roomId, "all_left");
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          Net.unsubscribeIfRoom(roomId).catch(() => {});
+        });
+    }
   }
   ui.match = null;
   ui.netView = null;
   show("screen-lobby");
+  if (options.notice) {
+    showGlobalToast(options.notice, 4500);
+  }
+}
+
+function handleOnlineRoomTerminated(notice = "所有玩家已離開，牌局已終止。") {
+  if (ui.mode !== "online") return;
+  leaveOnlineRoomToLobby({ skipRpc: true, notice });
 }
 
 function showDisconnectLeaveModal(dropped, options = {}) {
@@ -2610,9 +2656,13 @@ function attachOnlineReconnect() {
   Net.unsubscribe().catch(() => {});
   const roomId = ui.roomId;
   const onChat = (chat) => showChatBubble(chat);
+  const onRoomClosed = () => {
+    if (ui.mode !== "online" || ui.roomId !== roomId) return;
+    handleOnlineRoomTerminated("所有玩家已離開，牌局已終止。");
+  };
   const retry = () => {
     if (ui.mode !== "online" || ui.roomId !== roomId) return;
-    Net.subscribe(roomId, () => refreshOnline(), onChat);
+    Net.subscribe(roomId, () => refreshOnline(), onChat, onRoomClosed);
     refreshOnline();
   };
   Net.attachRoomReconnect({
@@ -2636,7 +2686,7 @@ function attachOnlineReconnect() {
       showNetBanner("");
     },
   });
-  Net.subscribe(roomId, () => refreshOnline(), onChat);
+  Net.subscribe(roomId, () => refreshOnline(), onChat, onRoomClosed);
   startViewPoll();
 }
 
@@ -2654,6 +2704,10 @@ async function refreshOnline(options = {}) {
     const result = await Net.getGameView(roomId);
     if (ui.mode !== "online" || ui.roomId !== roomId) return;
     if (!result.ok) {
+      if (isRoomTerminatedError(result.message)) {
+        handleOnlineRoomTerminated("所有玩家已離開，牌局已終止。");
+        return;
+      }
       if (fromPoll) {
         scheduleViewPollRetry(VIEW_POLL_RETRY_MS);
         return;
@@ -2764,6 +2818,10 @@ async function onlineAction(fn, options = {}) {
   try {
     const result = await fn();
     if (!result.ok) {
+      if (isRoomTerminatedError(result.message)) {
+        handleOnlineRoomTerminated("所有玩家已離開，牌局已終止。");
+        return;
+      }
       if (isBenignClaimRaceError(result.message) || options.allowBenignClaimRace) {
         needRefreshAfter = true;
       } else {
@@ -3009,6 +3067,8 @@ async function boot() {
     sound: () => ({
       enabled: SoundManager.enabled,
       background: SoundManager.isBackgroundPlaying(),
+      audioState: SoundManager.ctx ? SoundManager.ctx.state : "uninitialized",
+      bgStep: SoundManager.bgStep,
       tileHits: SoundManager.tileHitCount,
     }),
     setSound(on) {

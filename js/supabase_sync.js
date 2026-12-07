@@ -164,6 +164,7 @@ async function call(name, args) {
     view: data ? data.view : null,
     events: (data && data.events) || [],
     chat: data && data.chat ? data.chat : null,
+    terminated: !!(data && data.terminated),
   };
 }
 
@@ -329,22 +330,41 @@ export function touch(roomId) {
 }
 
 let activeChannelToken = 0;
+let activeChannelRoomId = null;
+
+export function broadcastRoomClosed(roomId, reason = "all_left") {
+  if (!channel || !roomId || activeChannelRoomId !== roomId) return;
+  try {
+    channel.send({
+      type: "broadcast",
+      event: "room_closed",
+      payload: { roomId, reason },
+    });
+  } catch (err) { /* ignore broadcast errors */ }
+}
 
 export async function unsubscribe() {
   activeChannelToken += 1;
   const old = channel;
   channel = null;
+  activeChannelRoomId = null;
   if (old && client) {
     try { await client.removeChannel(old); } catch (err) { /* 離開房間時頻道可能已經收咗 */ }
   }
 }
 
-export function subscribe(roomId, onChange, onChat) {
+export async function unsubscribeIfRoom(roomId) {
+  if (!roomId || activeChannelRoomId !== roomId) return;
+  await unsubscribe();
+}
+
+export function subscribe(roomId, onChange, onChat, onRoomClosed) {
   if (!client) return;
   activeChannelToken += 1;
   const myToken = activeChannelToken;
   const old = channel;
   channel = null;
+  activeChannelRoomId = roomId;
   if (old) {
     try { client.removeChannel(old); } catch (err) { /* ignore */ }
   }
@@ -364,6 +384,12 @@ export function subscribe(roomId, onChange, onChat) {
       if (myToken !== activeChannelToken) return;
       if (typeof onChat === "function" && msg && msg.payload) {
         onChat(msg.payload);
+      }
+    })
+    .on("broadcast", { event: "room_closed" }, (msg) => {
+      if (myToken !== activeChannelToken) return;
+      if (typeof onRoomClosed === "function") {
+        onRoomClosed((msg && msg.payload) || { roomId, reason: "all_left" });
       }
     })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_messages", filter: `room_id=eq.${roomId}` }, (change) => {
